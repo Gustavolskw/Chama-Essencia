@@ -39,6 +39,20 @@ public final class BatchDtos {
             @Size(max = 1000) String note) {
     }
 
+    /** Conclusão do pacote: quantas velas saíram boas e quando. É definitiva. */
+    public record FinishRequest(
+            @Min(value = 0, message = "a quantidade de velas boas não pode ser negativa") int goodQuantity,
+            @NotNull LocalDate date,
+            /** Precisa ser marcado (e só então) quando nenhuma vela deu certo, para evitar engano de digitação. */
+            boolean totalLoss,
+            /** Quantas velas reservadas vão voltar para "a produzir" nos pedidos, conforme a tela mostrou. */
+            Integer expectedReleased) {
+    }
+
+    /** O que acontece com os pedidos se o pacote for concluído com essa quantidade de velas boas. */
+    public record FinishPreview(int reserved, int released, java.util.List<com.chamaessencia.order.OrderAllocation.Share> orders) {
+    }
+
     public record ItemView(
             String materialId,
             String materialName,
@@ -92,7 +106,17 @@ public final class BatchDtos {
             /** Markup equivalente: (preço − custo) ÷ custo. */
             double markupPercent,
             int sold,
+            /** Velas livres: nem vendidas nem reservadas em pedidos. */
             int available,
-            boolean hasShortage) {
+            boolean hasShortage,
+            ProductionBatch.Status status,
+            /** Velas que o pacote fornece (boas, se pronto; planejadas, se em produção). */
+            int goodQuantity,
+            int losses,
+            LocalDate finishedAt,
+            /** Velas reservadas por pedidos em aberto. */
+            int reserved,
+            /** Parte do custo por vela que vem do rateio das velas perdidas. */
+            double lossCostPerUnit) {
     }
 }

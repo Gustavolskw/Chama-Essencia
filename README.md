@@ -11,10 +11,11 @@ Mesma arquitetura e operação do projeto Contador de Horas.
 | Tela | O que faz |
 |---|---|
 | **Produção** | Lista de pacotes (velas produzidas/vendidas/disponíveis, custo, preço, lucro). "Repetir" cria um pacote novo com a mesma receita. |
-| **Pacote de produção** | Nome, data, nº de velas, **Normal/Sazonal**, insumos (por vela ou no pacote), custos adicionais por vela, margens, preço sugerido ou manual. Simulação ao vivo antes de salvar; "+ Nova compra" registra uma compra sem sair do pacote. Editar = recalcular. |
-| **Estoque** | Insumos com saldo, custo médio, última compra, alerta de estoque baixo; aba de compras (lotes) com quanto já foi usado de cada uma. |
-| **Vendas** | Vendas com cliente, itens (pacote, quantidade, preço), desconto e pagamento; custo e lucro de cada venda. |
-| **Balanço** | Faturamento, custo das velas vendidas, lucro bruto, compras, caixa, mês a mês, por pacote e por cliente, e a posição do estoque (insumos + velas prontas). |
+| **Pacote de produção** | Nome, data, nº de velas, **Normal/Sazonal**, insumos (por vela ou no pacote), custos adicionais por vela, margens, preço sugerido ou manual. Simulação ao vivo antes de salvar; "+ Nova compra" registra uma compra sem sair do pacote. Editar recalcula, só enquanto está em produção; concluído fica somente leitura. |
+| **Pedidos** | Pedidos de clientes (nome, contato por WhatsApp ou Instagram, datas, velas, desconto em % ou R$), status Aberto ⇄ Em produção ⇄ Pronto → Vendido (ou Cancelado), reserva de velas, histórico, estorno e duplicação. |
+| **Estoque** | Insumos com saldo, custo médio, última compra, alerta de estoque baixo; aba de compras (lotes) com quanto já foi usado de cada uma; aba **Velas prontas** com uma linha por vela (código, situação, pedido, venda, cliente). |
+| **Vendas** | Vendas diretas de velas prontas (preço do pacote, desconto no total) e vendas geradas por pedidos; custo e lucro de cada venda. Vendas de pedido não são editadas, só estornadas. |
+| **Balanço** | Faturamento, custo das velas vendidas, lucro bruto, compras, caixa, perdas de produção, mês a mês, por pacote e por cliente, e a posição do estoque (insumos + velas prontas). |
 | **Estimativa** | Quantas velas o estoque atual permite produzir com uma receita, qual insumo limita e o que comprar para uma meta. |
 | **Margens e config.** | Cadastro de margens (lucro, sazonal, personalizadas), custos adicionais padrão, usuários e códigos de convite. |
 | **Ajuda / FAQ** | Fórmulas, calculadora, exemplo da planilha e perguntas frequentes. |
@@ -31,11 +32,53 @@ Mesma arquitetura e operação do projeto Contador de Horas.
   - "Margem" = soma das margens não sazonais marcadas no pacote (lucro + personalizadas, ex.: taxa de cartão).
   - A soma aplicada é limitada a 95%. Implementação: `backend/.../production/Pricing.java` (testada em `PricingTest`).
   - A planilha antiga fazia `bruto × 1,10` no sazonal (markup); o sistema usa a fórmula acima.
-- O pacote guarda **cópia** das margens: mudar o cadastro não altera pacotes antigos até recalcular.
-- Corrigir o preço de uma compra recalcula o custo dos pacotes que usaram aquele lote (e das vendas/balanço).
-- Editar um pacote devolve o consumo anterior ao estoque e consome de novo. Pacote com vendas não pode ser
-  removido nem ficar com menos velas que as vendidas. Compra já usada não pode ser removida.
-- **Custo das velas vendidas** = quantidade × custo por vela do pacote de origem.
+- O pacote guarda **cópia** das margens: mudar o cadastro não altera pacotes existentes (em um pacote em produção dá
+  para aplicar as margens atuais e salvar).
+- Corrigir o preço de uma compra recalcula só os pacotes **em produção** que usaram o lote; pacotes concluídos mantêm
+  o custo e o preço da época.
+- Editar um pacote em produção devolve o consumo anterior ao estoque e consome de novo. Compra já usada não pode ser
+  removida.
+- **Custo das velas vendidas** = quantidade × custo por vela do pacote de origem (com o rateio das perdas).
+
+## Pacotes, velas prontas e pedidos
+
+**Pacote de produção:** nasce **Em produção** (os insumos já são baixados). Enquanto está em produção pode ser
+alterado (inclusive o preço manual, para arredondar) ou removido, respeitando as velas reservadas. Ao **concluir**,
+informa-se quantas velas saíram boas, marcando que as quantidades foram conferidas:
+
+- **Pronto:** cada vela boa entra no **estoque de velas prontas** com um código (`5-01`) e o valor de venda do pacote.
+  Com perdas parciais, o custo do pacote (insumos + custos adicionais) é dividido só pelas boas.
+- **Perda total** (nenhuma boa): não entra vela; o custo do pacote aparece no Balanço como perda.
+- Se faltarem velas para as reservas, os **pedidos mais antigos** são atendidos primeiro (data, depois número) e o que
+  faltar volta para "a produzir", dividindo o item se preciso. A tela mostra os pedidos afetados antes de confirmar.
+- Pacote concluído é **definitivo**: não é alterado, reaberto nem excluído. Só velas prontas podem ser vendidas.
+
+**Pedido:** `Aberto ⇄ Em produção ⇄ Pronto → Vendido`; os três primeiros podem ser **Cancelados**.
+
+- Cada item é: **sem pacote** (só o nome, sem preço), ligado a um **pacote em produção** (quantidade reservada, sem
+  preço) ou com **velas prontas** reservadas. Um item pode ser dividido entre pacotes; "Produzir para este item" cria o
+  pacote já ligado.
+- Reservas bloqueiam venda e uso em outros pedidos; cancelar libera. Pacote em produção não é removido nem reduzido
+  abaixo do reservado.
+- **Preço por vela** é sempre o do pacote concluído e não é editável (antes disso o item fica sem preço). O
+  **desconto é do pedido**, em % ou R$, e segue para a venda. Ex.: 2 × R$ 17,00 = R$ 34,00; com 10%, R$ 30,60. A venda
+  direta segue a mesma regra; vendas antigas mantêm os valores registrados, inclusive ao serem editadas.
+- **Contato** (opcional): WhatsApp ou Instagram, com o número ou o @ também opcional.
+- **Pronto** exige todas as velas prontas e com preço. **Vendido** (só a partir de Pronto) pede data e pagamento, cria
+  a venda ligada ao pedido e trava o pedido; a única alteração posterior é informar, uma vez, a entrega em branco.
+- **Estornar** (pedido ou venda): remove a venda, devolve as velas e cancela o pedido sem mudar os dados dele.
+  "Duplicar pedido" serve para refazer. Pedidos não são apagados.
+- No Balanço, pedidos em aberto são previsão e não contam como faturamento.
+
+Garantias técnicas: trava única de estoque (`InventoryLock`, vale para várias réplicas), no máximo uma venda por
+pedido (índice único), versão do pedido contra edição simultânea, e conferência a cada start que corrige o status das
+velas a partir das vendas e pedidos.
+
+### Atualização de versões anteriores (conversão automática)
+
+No primeiro start, pacotes antigos viram **Pronto**, ganham as velas no estoque e as já vendidas são ligadas às
+vendas; valores e vendas não mudam. Como todo pacote concluído, eles deixam de poder ser alterados ou excluídos:
+revise-os antes de atualizar e **faça um backup** (`./chama.sh backup`).
 
 ## Segurança
 
@@ -120,7 +163,7 @@ cd frontend && npm install && npm start    # http://localhost:4200, proxy /api -
 
 ```
 backend/   auth (login, convites, usuários) · stock (insumos, compras/lotes, FIFO) · production (pacotes, Pricing)
-           sale · balance · margin · settings
-frontend/  pages/ production, stock, sales, balance, estimate, settings, profile, help, login/cadastro/recuperação
+           candle (velas prontas) · order (pedidos) · sale · balance · margin · settings
+frontend/  pages/ production, orders, stock, sales, balance, estimate, settings, profile, help, login/cadastro/recuperação
 docker/nginx/  gateway (TLS, rate limit, balanceamento)
 ```

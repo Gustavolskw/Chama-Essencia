@@ -46,6 +46,21 @@ import { Balance } from '../core/models';
           <div class="detail">parte das compras pode estar no estoque</div></div>
         <div class="kpi"><div class="label">Produção do período</div><div class="value">{{ b.candlesProduced }} velas</div>
           <div class="detail">custo {{ b.productionCost | brl }}</div></div>
+        <div class="kpi"><div class="label">Perdas de produção</div>
+          <div class="value" [class.neg]="b.totalLossCost > 0">{{ b.totalLossCost | brl }}</div>
+          <div class="detail">em perda total · {{ b.lostCandles }} vela(s) perdida(s) no período
+            @if (b.totalLossCost > 0) { · lucro bruto após perda total {{ b.profitAfterLosses | brl }} }</div></div>
+      </div>
+
+      <h2>Pedidos em aberto <span class="muted not-revenue">(previsão: ainda não é faturamento)</span></h2>
+      <div class="kpis">
+        <div class="kpi"><div class="label">Valor previsto dos pedidos</div><div class="value">{{ b.openOrders.value | brl }}</div>
+          <div class="detail"><a routerLink="/pedidos">{{ b.openOrders.count }} pedido(s) · {{ b.openOrders.candles }} vela(s)</a></div></div>
+        <div class="kpi"><div class="label">Velas ainda sem preço</div><div class="value">{{ b.openOrders.unpricedCandles }}</div>
+          <div class="detail">a produzir ou em produção</div></div>
+        <div class="kpi"><div class="label">Entregas atrasadas</div>
+          <div class="value" [class.neg]="b.openOrders.late > 0">{{ b.openOrders.late }}</div>
+          <div class="detail">pedidos em aberto fora do prazo</div></div>
       </div>
 
       <h2>Posição atual do estoque</h2>
@@ -53,11 +68,13 @@ import { Balance } from '../core/models';
         <div class="kpi"><div class="label">Insumos em estoque</div><div class="value">{{ b.materialStockValue | brl }}</div>
           <div class="detail">@if (b.lowStockCount > 0) { <a routerLink="/estoque">{{ b.lowStockCount }} com estoque baixo</a> } @else { nenhum com estoque baixo }</div></div>
         <div class="kpi"><div class="label">Velas prontas</div><div class="value">{{ b.finishedCandles }}</div>
-          <div class="detail">custaram {{ b.finishedStockCost | brl }}</div></div>
+          <div class="detail">custaram {{ b.finishedStockCost | brl }} · {{ b.reservedCandles }} reservada(s) em pedidos</div></div>
+        <div class="kpi"><div class="label">Em produção</div><div class="value">{{ b.inProductionCandles }}</div>
+          <div class="detail">custo {{ b.inProductionCost | brl }}</div></div>
         <div class="kpi"><div class="label">Potencial de venda</div><div class="value">{{ b.finishedStockPotential | brl }}</div>
           <div class="detail">lucro previsto {{ b.finishedStockPotential - b.finishedStockCost | brl }}</div></div>
-        <div class="kpi"><div class="label">Patrimônio em estoque</div><div class="value">{{ b.materialStockValue + b.finishedStockCost | brl }}</div>
-          <div class="detail">insumos + velas prontas (a custo)</div></div>
+        <div class="kpi"><div class="label">Patrimônio em estoque</div><div class="value">{{ b.materialStockValue + b.finishedStockCost + b.inProductionCost | brl }}</div>
+          <div class="detail">insumos + em produção + velas prontas (a custo)</div></div>
       </div>
 
       <section class="card">
@@ -100,7 +117,11 @@ import { Balance } from '../core/models';
                   <tr>
                     <td><a [routerLink]="['/producao', r.id]">#{{ r.number }} {{ r.name }}</a>
                       @if (r.seasonal) { <span class="tag seasonal">sazonal</span> }
-                      <div class="hint">custo {{ r.unitCost | brl }} · preço {{ r.salePrice | brl }}</div></td>
+                      @if (r.lossCost > 0) {
+                        <div class="hint neg">perda total · {{ r.lossCost | brl }}</div>
+                      } @else {
+                        <div class="hint">custo {{ r.unitCost | brl }} · preço {{ r.salePrice | brl }}</div>
+                      }</td>
                     <td class="r">{{ r.soldInPeriod }}/{{ r.produced }}</td>
                     <td class="r">{{ r.available }}</td>
                     <td class="r">{{ r.revenue | brl }}</td>
@@ -135,9 +156,10 @@ import { Balance } from '../core/models';
     .filters { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 16px; }
     .filters input[type="date"] { width: 160px; }
     .quick { display: flex; gap: 6px; flex-wrap: wrap; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+    .not-revenue { font-family: var(--font); font-size: 12px; font-weight: 400; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; align-items: start; }
     td .tag { margin-left: 4px; }
-    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   `,
 })
 export class BalanceComponent implements OnInit {

@@ -12,13 +12,18 @@ import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 
+import com.chamaessencia.candle.CandleService;
 import com.chamaessencia.common.ApiException;
+import com.chamaessencia.common.InventoryLock;
 import com.chamaessencia.common.Num;
 import com.chamaessencia.common.SequenceService;
 import com.chamaessencia.production.BatchDtos.BatchRequest;
 import com.chamaessencia.production.BatchDtos.BatchView;
 import com.chamaessencia.production.BatchDtos.ItemRequest;
 import com.chamaessencia.production.BatchDtos.ItemView;
+import com.chamaessencia.order.Order;
+import com.chamaessencia.order.OrderLine;
+import com.chamaessencia.order.OrderRepository;
 import com.chamaessencia.sale.Sale;
 import com.chamaessencia.sale.SaleItem;
 import com.chamaessencia.sale.SaleRepository;
@@ -39,28 +44,35 @@ public class BatchService {
     private final SaleRepository sales;
     private final StockService stock;
     private final SequenceService sequences;
+    private final OrderRepository orders;
+    private final CandleService candles;
+    private final InventoryLock lock;
 
     public BatchService(ProductionBatchRepository batches, SaleRepository sales, StockService stock,
-                        SequenceService sequences) {
+                        SequenceService sequences, OrderRepository orders, CandleService candles, InventoryLock lock) {
         this.batches = batches;
         this.sales = sales;
         this.stock = stock;
         this.sequences = sequences;
+        this.orders = orders;
+        this.candles = candles;
+        this.lock = lock;
     }
 
     // ------------------------------------------------------------------ consultas
 
     public List<BatchView> list() {
         Map<String, Integer> sold = soldByBatch(sales.findAll());
+        Map<String, Integer> reserved = reservedByBatch(orders.findOpen(), null);
         return batches.findAll().stream()
                 .sorted(Comparator.comparing(ProductionBatch::getDate).thenComparing(ProductionBatch::getNumber).reversed())
-                .map(b -> view(b, sold.getOrDefault(b.getId(), 0), Map.of()))
+                .map(b -> view(b, new Usage(sold.getOrDefault(b.getId(), 0), reserved.getOrDefault(b.getId(), 0)),
+                        Map.of()))
                 .toList();
     }
 
     public BatchView get(String id) {
-        ProductionBatch b = batch(id);
-        return view(b, soldOf(id), Map.of());
+        return view(batch(id), usageOf(id), Map.of());
     }
 
     public ProductionBatch batch(String id) {
@@ -82,8 +94,43 @@ public class BatchService {
         return sold;
     }
 
-    private int soldOf(String batchId) {
-        return soldByBatch(sales.findByItemsBatchId(batchId)).getOrDefault(batchId, 0);
+    /** Quanto do pacote já saiu (vendidas) e quanto está comprometido em pedidos (reservadas). */
+    public record Usage(int sold, int reserved) {
+        public static final Usage NONE = new Usage(0, 0);
+
+        public int committed() {
+            return sold + reserved;
+        }
+    }
+
+    public Usage usageOf(String batchId) {
+        int sold = soldByBatch(sales.findByItemsBatchId(batchId)).getOrDefault(batchId, 0);
+        int reserved = reservedByBatch(orders.findOpen(), null).getOrDefault(batchId, 0);
+        return new Usage(sold, reserved);
+    }
+
+    /** Velas reservadas por pacote nos pedidos em aberto, opcionalmente ignorando um pedido (o que está sendo editado). */
+    public static Map<String, Integer> reservedByBatch(List<Order> openOrders, String exceptOrderId) {
+        Map<String, Integer> reserved = new HashMap<>();
+        for (Order o : openOrders) {
+            if (o.getId().equals(exceptOrderId)) {
+                continue;
+            }
+            for (OrderLine l : o.getLines()) {
+                if (l.getBatchId() != null) {
+                    reserved.merge(l.getBatchId(), l.getQuantity(), Integer::sum);
+                }
+            }
+        }
+        return reserved;
+    }
+
+    /** Números dos pedidos em aberto que usam o pacote (para mensagens de erro). */
+    private String ordersUsing(String batchId) {
+        return orders.findOpen().stream()
+                .filter(o -> o.getLines().stream().anyMatch(l -> batchId.equals(l.getBatchId())))
+                .map(o -> "nº " + o.getNumber())
+                .collect(Collectors.joining(", "));
     }
 
     // ------------------------------------------------------------------ simulação e gravação
@@ -94,16 +141,23 @@ public class BatchService {
      */
     public BatchView preview(BatchRequest req, String batchId) {
         ProductionBatch existing = batchId == null ? null : batch(batchId);
+        if (existing != null) {
+            requireEditable(existing, "alterado");
+        }
         Built built = build(req, existing);
         ProductionBatch draft = built.batch();
         if (existing != null) {
             draft.setId(existing.getId());
             draft.setNumber(existing.getNumber());
         }
-        return view(draft, existing == null ? 0 : soldOf(existing.getId()), built.plans());
+        return view(draft, existing == null ? Usage.NONE : usageOf(existing.getId()), built.plans());
     }
 
     public BatchView create(BatchRequest req) {
+        return lock.run(() -> doCreate(req));
+    }
+
+    private BatchView doCreate(BatchRequest req) {
         Built built = build(req, null);
         requireStock(built);
         List<Allocation> all = allocations(built.batch());
@@ -112,7 +166,7 @@ public class BatchService {
             ProductionBatch b = built.batch();
             b.setNumber(sequences.next("batch"));
             batches.save(b);
-            return view(b, 0, Map.of());
+            return view(b, Usage.NONE, Map.of());
         } catch (RuntimeException e) {
             stock.release(all);
             throw e;
@@ -120,17 +174,27 @@ public class BatchService {
     }
 
     public BatchView update(String id, BatchRequest req) {
+        return lock.run(() -> doUpdate(id, req));
+    }
+
+    private BatchView doUpdate(String id, BatchRequest req) {
         ProductionBatch existing = batch(id);
-        int sold = soldOf(id);
-        if (req.quantity() < sold) {
-            throw ApiException.badRequest("Já foram vendidas " + sold + " velas deste pacote; a quantidade produzida "
-                    + "não pode ser menor que isso.");
-        }
+        requireEditable(existing, "alterado");
+        Usage usage = usageOf(id);
+        requireCapacity(req.quantity(), usage);
         Built built = build(req, existing);
         requireStock(built);
 
+        ProductionBatch b = built.batch();
+        b.setId(existing.getId());
+        b.setNumber(existing.getNumber());
+        b.setCreatedAt(existing.getCreatedAt());
+        b.setUpdatedAt(Instant.now());
+        // Calcula antes de mexer no estoque: se o pacote for inválido, nada é alterado.
+        BatchView result = view(b, usage, Map.of());
+
         List<Allocation> previous = allocations(existing);
-        List<Allocation> next = allocations(built.batch());
+        List<Allocation> next = allocations(b);
         stock.release(previous);
         try {
             stock.consume(next);
@@ -138,23 +202,43 @@ public class BatchService {
             stock.consume(previous);
             throw e;
         }
-        ProductionBatch b = built.batch();
-        b.setId(existing.getId());
-        b.setNumber(existing.getNumber());
-        b.setCreatedAt(existing.getCreatedAt());
-        b.setUpdatedAt(Instant.now());
         batches.save(b);
-        return view(b, sold, Map.of());
+        return result;
+    }
+
+    /** Pacote concluído é definitivo: preço, insumos e velas não mudam mais. */
+    private static void requireEditable(ProductionBatch b, String action) {
+        if (b.isConcluded()) {
+            throw ApiException.badRequest("O pacote nº " + b.getNumber() + " já foi concluído ("
+                    + (b.isReady() ? "Pronto" : "Perda total") + ") e não pode ser " + action + ".");
+        }
+    }
+
+    /** Em produção, o pacote não pode ficar com menos velas do que as reservadas em pedidos. */
+    private static void requireCapacity(int newQuantity, Usage usage) {
+        if (newQuantity < usage.committed()) {
+            throw ApiException.badRequest("Este pacote tem " + usage.reserved() + " vela(s) reservada(s) em pedidos. "
+                    + "A quantidade produzida não pode ser menor que " + usage.committed() + ".");
+        }
     }
 
     public void delete(String id) {
-        ProductionBatch existing = batch(id);
-        if (sales.existsByItemsBatchId(id)) {
-            throw ApiException.badRequest("Este pacote tem vendas registradas e não pode ser removido. "
-                    + "Remova as vendas antes.");
-        }
-        stock.release(allocations(existing));
-        batches.deleteById(id);
+        lock.run(() -> {
+            ProductionBatch existing = batch(id);
+            requireEditable(existing, "removido");
+            if (sales.existsByItemsBatchId(id)) {
+                throw ApiException.badRequest("Este pacote tem vendas registradas e não pode ser removido.");
+            }
+            String using = ordersUsing(id);
+            if (!using.isEmpty()) {
+                throw ApiException.badRequest("Este pacote tem velas reservadas no(s) pedido(s) " + using
+                        + ". Retire o pacote desses pedidos ou cancele-os antes.");
+            }
+            candles.deleteBatch(id);
+            stock.release(allocations(existing));
+            batches.deleteById(id);
+            return null;
+        });
     }
 
     private record Built(ProductionBatch batch, Map<String, Plan> plans) {
@@ -184,6 +268,8 @@ public class BatchService {
                 .toList();
 
         ProductionBatch b = new ProductionBatch();
+        // Só pacotes em produção são montados/recalculados.
+        b.setStatus(ProductionBatch.Status.EM_PRODUCAO);
         b.setName(req.name().trim());
         b.setDate(req.date());
         b.setQuantity(req.quantity());
@@ -232,7 +318,7 @@ public class BatchService {
 
     // ------------------------------------------------------------------ cálculo
 
-    static BatchView view(ProductionBatch b, int sold, Map<String, Plan> plans) {
+    static BatchView view(ProductionBatch b, Usage usage, Map<String, Plan> plans) {
         int qty = Math.max(1, b.getQuantity());
         double materialCost = 0;
         boolean shortage = false;
@@ -251,22 +337,29 @@ public class BatchService {
         }
         double extraPerUnit = b.getExtraCosts().stream().mapToDouble(ExtraCost::amount).sum();
         double materialPerUnit = materialCost / qty;
-        double unitCost = materialPerUnit + extraPerUnit;
+        // Os custos do pacote inteiro (inclusive das velas perdidas) são divididos pelas velas boas.
+        // Com perda total não há vela: o custo do pacote inteiro é a perda.
+        boolean lost = b.getStatus() == ProductionBatch.Status.PERDA_TOTAL;
+        double totalProductionCost = materialCost + extraPerUnit * qty;
+        double unitCost = lost ? 0 : totalProductionCost / Math.max(1, b.capacity());
+        double lossPerUnit = lost ? 0 : unitCost - materialPerUnit - extraPerUnit;
         Pricing.Result price = Pricing.compute(unitCost, b.getMargins(), b.isSeasonal());
-        boolean manual = b.getSalePrice() != null;
+        boolean manual = !lost && b.getSalePrice() != null;
         double salePrice = manual ? b.getSalePrice() : price.suggested();
         double profit = salePrice - unitCost;
 
         return new BatchView(b.getId(), b.getNumber(), b.getName(), b.getDate(), b.getQuantity(), b.isSeasonal(),
                 b.getNote(), b.getCreatedAt(), b.getUpdatedAt(), items, b.getExtraCosts(), b.getMargins(),
                 Num.money(materialCost), Num.unit(materialPerUnit), Num.money(extraPerUnit),
-                Num.unit(unitCost), Num.money(unitCost * b.getQuantity()),
+                Num.unit(unitCost), Num.money(totalProductionCost),
                 price.basePercent(), price.seasonalPercent(), price.appliedPercent(),
                 price.priceNormal(), price.priceSeasonal(), price.suggested(),
                 Num.money(salePrice), manual, Num.money(profit),
                 salePrice > 0 ? Num.money(profit / salePrice * 100) : 0,
                 unitCost > 0 ? Num.money(profit / unitCost * 100) : 0,
-                sold, b.getQuantity() - sold, shortage);
+                usage.sold(), b.capacity() - usage.committed(), shortage,
+                b.getStatus() == null ? ProductionBatch.Status.PRONTO : b.getStatus(), b.capacity(), b.losses(),
+                b.getFinishedAt(), usage.reserved(), Num.unit(Math.max(0, lossPerUnit)));
     }
 
     private static String fmt(double v) {

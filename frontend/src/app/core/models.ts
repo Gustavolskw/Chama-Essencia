@@ -211,8 +211,168 @@ export interface Batch {
   realMarginPercent: number;
   markupPercent: number;
   sold: number;
+  /** Livres: nem vendidas nem reservadas em pedidos. */
   available: number;
   hasShortage: boolean;
+  status: BatchStatus;
+  /** Velas que o pacote fornece (boas, se pronto; planejadas, se em produção). */
+  goodQuantity: number;
+  losses: number;
+  finishedAt: string | null;
+  reserved: number;
+  lossCostPerUnit: number;
+}
+
+export type BatchStatus = 'EM_PRODUCAO' | 'PRONTO' | 'PERDA_TOTAL';
+
+export const BATCH_STATUS: Record<BatchStatus, string> = {
+  EM_PRODUCAO: 'Em produção', PRONTO: 'Pronto', PERDA_TOTAL: 'Perda total',
+};
+
+/** O que acontece com os pedidos se o pacote for concluído com certa quantidade de velas boas. */
+export interface FinishPreview {
+  reserved: number;
+  released: number;
+  orders: { orderId: string; orderNumber: number; customer: string; reserved: number; kept: number; released: number }[];
+}
+
+// ------------------------------------------------------------------ desconto
+
+export type DiscountType = 'PERCENT' | 'AMOUNT';
+
+/** Mesma regra do backend (Discount.java): o desconto é sobre o total; o preço das velas não muda. */
+export function discountAmount(type: DiscountType | null, value: number, subtotal: number): number {
+  if (!(value > 0)) return 0;
+  return Math.round((type === 'PERCENT' ? subtotal * value / 100 : value) * 100) / 100;
+}
+
+// ------------------------------------------------------------------ velas prontas
+
+export type CandleStatus = 'DISPONIVEL' | 'RESERVADA' | 'VENDIDA';
+
+export const CANDLE_STATUS: Record<CandleStatus, string> = {
+  DISPONIVEL: 'Disponível', RESERVADA: 'Reservada', VENDIDA: 'Vendida',
+};
+
+export interface Candle {
+  code: string;
+  batchId: string;
+  batchNumber: number;
+  batchName: string;
+  finishedAt: string | null;
+  status: CandleStatus;
+  unitPrice: number;
+  soldPrice: number | null;
+  orderId: string | null;
+  orderNumber: number | null;
+  saleId: string | null;
+  saleNumber: number | null;
+  customer: string | null;
+}
+
+// ------------------------------------------------------------------ pedidos
+
+export type OrderStatus = 'ABERTO' | 'EM_PRODUCAO' | 'PRONTO' | 'VENDIDO' | 'CANCELADO';
+
+export const ORDER_STATUS: Record<OrderStatus, string> = {
+  ABERTO: 'Aberto', EM_PRODUCAO: 'Em produção', PRONTO: 'Pronto', VENDIDO: 'Vendido', CANCELADO: 'Cancelado',
+};
+
+export function isOpenStatus(s: OrderStatus): boolean {
+  return s === 'ABERTO' || s === 'EM_PRODUCAO' || s === 'PRONTO';
+}
+
+export type Situation = 'A_PRODUZIR' | 'EM_PRODUCAO' | 'RESERVADA' | 'VENDIDA' | 'CANCELADA';
+
+export const SITUATION: Record<Situation, string> = {
+  A_PRODUZIR: 'A produzir', EM_PRODUCAO: 'Em produção', RESERVADA: 'Velas reservadas',
+  VENDIDA: 'Vendida', CANCELADA: 'Liberada',
+};
+
+export interface OrderLine {
+  lineId: string;
+  productName: string;
+  note: string | null;
+  quantity: number;
+  batchId: string | null;
+  batchNumber: number | null;
+  batchName: string | null;
+  situation: Situation;
+  /** Valor de venda do pacote concluído (null enquanto não está pronta). */
+  unitPrice: number | null;
+  total: number;
+  candleCodes: string[];
+}
+
+export interface OrderEvent {
+  status: OrderStatus;
+  at: string;
+  by: string;
+  note: string | null;
+}
+
+export type ContactChannel = 'WHATSAPP' | 'INSTAGRAM';
+
+export const CONTACT_CHANNELS: Record<ContactChannel, string> = { WHATSAPP: 'WhatsApp', INSTAGRAM: 'Instagram' };
+
+export function contactText(o: { contactChannel: ContactChannel | null; contact: string | null }): string {
+  return [o.contactChannel ? CONTACT_CHANNELS[o.contactChannel] : '', o.contact ?? ''].filter(Boolean).join(' · ');
+}
+
+export interface Order {
+  id: string;
+  number: number;
+  orderDate: string;
+  customer: string;
+  contactChannel: ContactChannel | null;
+  contact: string | null;
+  dueDate: string | null;
+  deliveredDate: string | null;
+  discountType: DiscountType | null;
+  discountValue: number;
+  /** Desconto em reais. */
+  discount: number;
+  note: string | null;
+  status: OrderStatus;
+  lines: OrderLine[];
+  history: OrderEvent[];
+  candles: number;
+  unpricedCandles: number;
+  subtotal: number;
+  total: number;
+  readyBlockers: string[];
+  nextStatuses: OrderStatus[];
+  late: boolean;
+  deliveredLate: boolean;
+  saleId: string | null;
+  saleNumber: number | null;
+  saleReversed: boolean;
+  cancelReason: string | null;
+  duplicatedFrom: number | null;
+  version: number;
+}
+
+export interface OrderLineRequest {
+  lineId: string | null;
+  productName: string | null;
+  note: string | null;
+  quantity: number;
+  batchId: string | null;
+}
+
+export interface OrderRequest {
+  orderDate: string;
+  customer: string;
+  contactChannel: ContactChannel | null;
+  contact: string | null;
+  dueDate: string | null;
+  deliveredDate: string | null;
+  discountType: DiscountType | null;
+  discountValue: number;
+  note: string | null;
+  lines: OrderLineRequest[];
+  version: number | null;
+  duplicatedFrom: number | null;
 }
 
 // ------------------------------------------------------------------ vendas
@@ -231,14 +391,14 @@ export const PAYMENTS: { key: Payment; label: string }[] = [
 export interface SaleItemRequest {
   batchId: string;
   quantity: number;
-  unitPrice: number;
 }
 
 export interface SaleRequest {
   date: string;
   customer: string;
   items: SaleItemRequest[];
-  discount: number;
+  discountType: DiscountType | null;
+  discountValue: number;
   payment: Payment;
   note: string | null;
 }
@@ -252,6 +412,7 @@ export interface SaleItem {
   total: number;
   unitCost: number;
   cost: number;
+  candleCodes: string[];
 }
 
 export interface Sale {
@@ -268,6 +429,10 @@ export interface Sale {
   payment: Payment;
   note: string | null;
   candles: number;
+  /** Venda gerada por um pedido: não pode ser editada, só estornada. */
+  orderId: string | null;
+  orderNumber: number | null;
+  discountPercent: number | null;
 }
 
 // ------------------------------------------------------------------ balanço
@@ -292,6 +457,8 @@ export interface CustomerRow {
 }
 
 export interface BatchRow {
+  /** Custo do pacote quando teve perda total (0 nos demais). */
+  lossCost: number;
   id: string;
   number: number;
   name: string;
@@ -329,4 +496,11 @@ export interface Balance {
   months: MonthRow[];
   customers: CustomerRow[];
   batches: BatchRow[];
+  openOrders: { count: number; candles: number; value: number; unpricedCandles: number; late: number };
+  reservedCandles: number;
+  inProductionCandles: number;
+  inProductionCost: number;
+  lostCandles: number;
+  totalLossCost: number;
+  profitAfterLosses: number;
 }

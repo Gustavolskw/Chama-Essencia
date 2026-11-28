@@ -100,7 +100,12 @@ import { ThemeToggleComponent } from './shared/theme-toggle.component';
     .menu-toggle { display: none; margin-left: auto; }
     main { max-width: 1240px; margin: 0 auto; padding: 22px 16px 48px; }
 
-    @media (max-width: 980px) {
+    @media (max-width: 1300px) {
+      nav a { padding-left: 17px; padding-right: 8px; }
+      nav a .flame { left: 6px; }
+      .tagline { display: none; }
+    }
+    @media (max-width: 1100px) {
       .menu-toggle { display: inline-block; }
       nav { display: none; flex-basis: 100%; flex-direction: column; order: 3; padding-top: 4px; }
       nav.open { display: flex; }
@@ -121,6 +126,7 @@ export class AppComponent {
 
   links = [
     { path: '/producao', label: 'Produção' },
+    { path: '/pedidos', label: 'Pedidos' },
     { path: '/estoque', label: 'Estoque' },
     { path: '/vendas', label: 'Vendas' },
     { path: '/balanco', label: 'Balanço' },

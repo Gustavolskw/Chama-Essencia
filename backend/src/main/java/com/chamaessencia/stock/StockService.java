@@ -159,7 +159,7 @@ public class StockService {
 
     /**
      * Corrige uma compra. A quantidade não pode ficar abaixo do que já foi consumido; se o preço mudar, o
-     * custo dos pacotes que usaram este lote é recalculado.
+     * custo dos pacotes em produção que usaram este lote é recalculado.
      */
     public PurchaseView updatePurchase(String id, PurchaseRequest req) {
         Purchase p = purchase(id);
@@ -217,9 +217,13 @@ public class StockService {
                 Num.qty(p.getRemaining()), Num.qty(p.consumed()), p.getSupplier(), p.getNote());
     }
 
-    /** Atualiza o custo unitário guardado nos consumos dos pacotes que usaram o lote. */
+    /**
+     * Atualiza o custo unitário nos pacotes EM PRODUÇÃO que usaram o lote. Pacotes concluídos não mudam:
+     * mantêm o custo e o preço de quando foram concluídos.
+     */
     private void propagateLotCost(String lotId, double unitCost) {
-        Query query = Query.query(Criteria.where("items.allocations.lotId").is(lotId));
+        Query query = Query.query(Criteria.where("items.allocations.lotId").is(lotId)
+                .and("status").is("EM_PRODUCAO"));
         Update update = new Update()
                 .set("items.$[].allocations.$[a].unitCost", unitCost)
                 .filterArray(Criteria.where("a.lotId").is(lotId));

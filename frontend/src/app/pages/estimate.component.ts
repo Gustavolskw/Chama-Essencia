@@ -134,7 +134,9 @@ interface Line {
   `,
   styles: `
     .layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
-    .recipe-row { display: grid; grid-template-columns: 1fr 150px auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+    .recipe-row { display: grid; grid-template-columns: minmax(0, 1fr) 150px auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+    .layout > * { min-width: 0; }
+    select { width: 100%; min-width: 0; }
     .per { display: flex; align-items: center; gap: 6px; }
     .per input { width: 90px; }
     .kpi.highlight { border-color: var(--accent); background: var(--accent-soft); }
@@ -142,7 +144,7 @@ interface Line {
     td .tag { margin-left: 4px; }
     .low { margin: 0; padding-left: 18px; }
     .low li { margin-bottom: 4px; }
-    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+    @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
   `,
 })
 export class EstimateComponent implements OnInit {

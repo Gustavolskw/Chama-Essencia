@@ -1,14 +1,15 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { switchMap } from 'rxjs';
 import { ApiService } from '../core/api.service';
 import { errorMessage } from '../core/auth.interceptor';
 import { BrlPipe, DateBrPipe, isoDate } from '../core/format';
-import { Batch, PAYMENTS, Payment, Sale } from '../core/models';
+import { Batch, DiscountType, PAYMENTS, Payment, Sale, discountAmount } from '../core/models';
 
 interface ItemRow {
   batchId: string;
   quantity: number | null;
-  unitPrice: number | null;
 }
 
 interface SaleForm {
@@ -16,6 +17,7 @@ interface SaleForm {
   date: string;
   customer: string;
   payment: Payment;
+  discountType: DiscountType;
   discount: number | null;
   note: string;
   items: ItemRow[];
@@ -28,12 +30,13 @@ function monthStart(): string {
 
 @Component({
   selector: 'app-sales',
-  imports: [FormsModule, BrlPipe, DateBrPipe],
+  imports: [FormsModule, RouterLink, BrlPipe, DateBrPipe],
   template: `
     <div class="page-head">
       <h1>Vendas</h1>
       <button class="btn" type="button" (click)="newSale()">+ Nova venda</button>
-      <p class="sub">Registre as velas vendidas, o valor e para quem foi. O custo de cada vela vem do pacote de produção.</p>
+      <p class="sub">Vendas diretas de velas prontas e vendas geradas por <a routerLink="/pedidos">pedidos</a>. O custo
+        de cada vela vem do pacote de produção.</p>
     </div>
 
     <div class="filters">
@@ -44,7 +47,7 @@ function monthStart(): string {
         <button class="btn ghost small" type="button" (click)="setRange('year')">Este ano</button>
         <button class="btn ghost small" type="button" (click)="setRange('all')">Tudo</button>
       </div>
-      <input type="search" placeholder="Buscar cliente" [ngModel]="search()" (ngModelChange)="search.set($event)" aria-label="Buscar cliente">
+      <input type="search" placeholder="Buscar cliente ou #nº da venda" [ngModel]="search()" (ngModelChange)="search.set($event)" aria-label="Buscar cliente">
     </div>
 
     <div class="kpis">
@@ -70,19 +73,26 @@ function monthStart(): string {
             <tr>
               <td class="muted">#{{ s.number }}</td>
               <td>{{ s.date | dateBr }}</td>
-              <td><strong>{{ s.customer }}</strong>@if (s.note) { <div class="hint">{{ s.note }}</div> }</td>
+              <td><strong>{{ s.customer }}</strong>
+                @if (s.orderId) { <div><a class="tag st-PRONTO order-link" [routerLink]="['/pedidos', s.orderId]">Pedido #{{ s.orderNumber }}</a></div> }
+                @if (s.note) { <div class="hint">{{ s.note }}</div> }</td>
               <td>
                 @for (i of s.items; track $index) {
-                  <div class="item-line">{{ i.quantity }}× {{ i.batchName }} <span class="muted">(pacote #{{ i.batchNumber }}) · {{ i.unitPrice | brl }}</span></div>
+                  <div class="item-line" [title]="i.candleCodes.length ? 'Velas: ' + i.candleCodes.join(', ') : ''">{{ i.quantity }}× {{ i.batchName }} <span class="muted">(pacote #{{ i.batchNumber }}) · {{ i.unitPrice | brl }}</span></div>
                 }
               </td>
               <td class="r">{{ s.candles }}</td>
-              <td class="r"><strong>{{ s.total | brl }}</strong>@if (s.discount > 0) { <div class="hint">desc. {{ s.discount | brl }}</div> }</td>
+              <td class="r"><strong>{{ s.total | brl }}</strong>@if (s.discount > 0) { <div class="hint">desc. {{ s.discountPercent ? formatPercent(s.discountPercent) + ' (' + (s.discount | brl) + ')' : (s.discount | brl) }}</div> }</td>
               <td class="r" [class.pos]="s.profit > 0" [class.neg]="s.profit < 0">{{ s.profit | brl }}</td>
               <td>{{ paymentLabel(s.payment) }}</td>
               <td class="actions">
-                <button class="icon-btn" type="button" (click)="editSale(s)" title="Editar" aria-label="Editar venda">✎</button>
-                <button class="icon-btn del" type="button" (click)="remove(s)" title="Remover" aria-label="Remover venda">×</button>
+                @if (s.orderId) {
+                  <button class="btn danger small" type="button" (click)="openReverse(s)"
+                          title="Venda de pedido não é editada: estorne para desfazer">Estornar</button>
+                } @else {
+                  <button class="icon-btn" type="button" (click)="editSale(s)" title="Editar" aria-label="Editar venda">✎</button>
+                  <button class="icon-btn del" type="button" (click)="remove(s)" title="Remover" aria-label="Remover venda">×</button>
+                }
               </td>
             </tr>
           } @empty {
@@ -91,6 +101,26 @@ function monthStart(): string {
         </tbody>
       </table>
     </div>
+
+    @if (reversing(); as r) {
+      <div class="backdrop" (click)="reversing.set(null)">
+        <form class="card modal" (click)="$event.stopPropagation()" (ngSubmit)="reverse(r)">
+          <h2>Estornar venda nº {{ r.number }}</h2>
+          @if (formError()) { <div class="error">{{ formError() }}</div> }
+          <p>A venda de <strong>{{ r.total | brl }}</strong> para <strong>{{ r.customer }}</strong> será removida, as velas
+            voltam ao estoque e o <strong>pedido nº {{ r.orderNumber }}</strong> vira Cancelado, sem alterar os dados dele.
+            Para corrigir, use "Duplicar pedido".</p>
+          <div class="field">
+            <label for="rr">Motivo (opcional)</label>
+            <input id="rr" name="rr" [(ngModel)]="reverseReason" maxlength="300">
+          </div>
+          <div class="actions">
+            <button class="btn ghost" type="button" (click)="reversing.set(null)">Voltar</button>
+            <button class="btn danger" type="submit" [disabled]="busy()">Estornar</button>
+          </div>
+        </form>
+      </div>
+    }
 
     <datalist id="customers">@for (c of customers(); track c) { <option [value]="c"></option> }</datalist>
 
@@ -118,7 +148,7 @@ function monthStart(): string {
 
           <div class="table-wrap">
             <table class="data">
-              <thead><tr><th>Pacote / produto</th><th class="r">Qtd.</th><th class="r">Preço unit. (R$)</th><th class="r line-total">Total</th><th></th></tr></thead>
+              <thead><tr><th>Pacote / produto</th><th class="r">Qtd.</th><th class="r">Preço por vela</th><th class="r line-total">Total</th><th></th></tr></thead>
               <tbody>
                 @for (it of f.items; track $index; let i = $index) {
                   @let b = batch(it.batchId);
@@ -130,23 +160,33 @@ function monthStart(): string {
                           <option [value]="bb.id">#{{ bb.number }} {{ bb.name }} — {{ availableFor(bb, f) }} disp. · {{ bb.salePrice | brl }}</option>
                         }
                       </select>
+                      @if (!selectableBatches(f).length) { <div class="hint">Não há velas prontas livres. Marque um pacote como Pronto em Produção.</div> }
                       @if (b) { <div class="hint">custo {{ b.unitCost | brl }}/vela · {{ b.seasonal ? 'sazonal' : 'normal' }}</div> }
                     </td>
                     <td class="r"><input [name]="'iq' + i" type="number" min="1" step="1" [(ngModel)]="it.quantity" class="num" [attr.aria-label]="'Quantidade do item ' + (i + 1)"></td>
-                    <td class="r"><span class="money"><input [name]="'iu' + i" type="number" min="0" step="0.01" [(ngModel)]="it.unitPrice" class="num" placeholder="0,00" [attr.aria-label]="'Preço em reais do item ' + (i + 1)"></span></td>
-                    <td class="r line-total">{{ (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0) | brl }}</td>
+                    @let price = itemPrice(f, i);
+                    <td class="r unit-price">{{ price === null ? '—' : (price | brl) }}</td>
+                    <td class="r line-total">{{ (Number(it.quantity) || 0) * (price ?? 0) | brl }}</td>
                     <td class="actions"><button class="icon-btn del" type="button" (click)="f.items.splice(i, 1)" aria-label="Remover item">×</button></td>
                   </tr>
                 }
               </tbody>
             </table>
           </div>
-          <button class="btn ghost small" type="button" style="margin: 8px 0 14px" (click)="f.items.push({ batchId: '', quantity: 1, unitPrice: null })">+ Item</button>
+          <button class="btn ghost small" type="button" style="margin: 8px 0 14px" (click)="f.items.push({ batchId: '', quantity: 1 })">+ Item</button>
+          <p class="hint" style="margin: -8px 0 12px">O preço por vela é o do pacote. Para dar desconto, use o campo abaixo.</p>
 
           <div class="row">
             <div class="field">
-              <label for="sdisc">Desconto (R$)</label>
-              <span class="money"><input id="sdisc" name="sdisc" type="number" min="0" step="0.01" [(ngModel)]="f.discount" placeholder="0,00"></span>
+              <label for="sdisc">Desconto no total (opcional)</label>
+              <div class="discount-field">
+                <select name="sdtype" [(ngModel)]="f.discountType" aria-label="Tipo de desconto">
+                  <option value="PERCENT">%</option>
+                  <option value="AMOUNT">R$</option>
+                </select>
+                <input id="sdisc" name="sdisc" type="number" min="0" [max]="f.discountType === 'PERCENT' ? 100 : null" step="0.01"
+                       [(ngModel)]="f.discount" [placeholder]="f.discountType === 'PERCENT' ? 'Ex.: 10' : '0,00'">
+              </div>
             </div>
             <div class="field">
               <label for="snote">Observação</label>
@@ -157,6 +197,7 @@ function monthStart(): string {
           @let t = formTotals(f);
           <div class="totals">
             <span>Subtotal <strong>{{ t.subtotal | brl }}</strong></span>
+            <span>Desconto <strong>{{ t.discount | brl }}</strong></span>
             <span>Total <strong class="big">{{ t.total | brl }}</strong></span>
             <span>Custo <strong>{{ t.cost | brl }}</strong></span>
             <span>Lucro <strong [class.pos]="t.total - t.cost > 0" [class.neg]="t.total - t.cost < 0">{{ t.total - t.cost | brl }}</strong></span>
@@ -176,7 +217,9 @@ function monthStart(): string {
     .filters input[type="search"] { max-width: 240px; }
     .quick { display: flex; gap: 6px; }
     .item-line { white-space: nowrap; }
+    .order-link { text-decoration: none; margin-top: 2px; }
     .num { width: 100px; text-align: right; }
+    .unit-price { font-weight: 600; }
     .totals { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: flex-end; padding: 10px 0; border-top: 1px solid var(--border); }
     .totals span { color: var(--muted); }
     .totals strong { color: var(--text); margin-left: 4px; }
@@ -203,9 +246,15 @@ export class SalesComponent implements OnInit {
   formError = signal('');
   busy = signal(false);
 
+  reversing = signal<Sale | null>(null);
+  reverseReason = '';
+  private route = inject(ActivatedRoute);
+
   filtered = computed(() => {
     const q = this.search().trim().toLowerCase();
-    return q ? this.sales().filter(s => s.customer.toLowerCase().includes(q)) : this.sales();
+    if (!q) return this.sales();
+    // "#12" busca pelo número da venda.
+    return this.sales().filter(s => q.startsWith('#') ? `#${s.number}` === q : s.customer.toLowerCase().includes(q));
   });
 
   totals = computed(() => {
@@ -220,8 +269,36 @@ export class SalesComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    const number = this.route.snapshot.queryParamMap.get('venda');
+    if (number) {
+      this.from.set('');
+      this.search.set('#' + number);
+    }
     this.load();
     this.loadBatches();
+  }
+
+  openReverse(s: Sale): void {
+    this.formError.set('');
+    this.reverseReason = '';
+    this.reversing.set(s);
+  }
+
+  reverse(s: Sale): void {
+    this.busy.set(true);
+    this.api.order(s.orderId!).pipe(
+      switchMap(o => this.api.reverseOrder(o.id, this.reverseReason.trim() || null, o.version)),
+    ).subscribe({
+      next: o => {
+        this.busy.set(false);
+        this.reversing.set(null);
+        this.ok.set(true);
+        this.message.set(`Venda nº ${s.number} estornada. O pedido nº ${o.number} foi cancelado e as velas voltaram ao estoque.`);
+        this.load();
+        this.loadBatches();
+      },
+      error: err => { this.busy.set(false); this.formError.set(errorMessage(err)); },
+    });
   }
 
   load(): void {
@@ -248,7 +325,7 @@ export class SalesComponent implements OnInit {
     return this.batches().find(b => b.id === id);
   }
 
-  /** Disponível para esta venda: o que sobra no pacote + o que a própria venda já tinha (ao editar). */
+  /** Disponível para esta venda: velas livres do pacote pronto + o que a própria venda já tinha (ao editar). */
   availableFor(b: Batch, f: SaleForm): number {
     const own = f.id ? (this.sales().find(s => s.id === f.id)?.items ?? [])
       .filter(i => i.batchId === b.id).reduce((s, i) => s + i.quantity, 0) : 0;
@@ -256,38 +333,57 @@ export class SalesComponent implements OnInit {
   }
 
   selectableBatches(f: SaleForm): Batch[] {
-    return this.batches().filter(b => this.availableFor(b, f) > 0 || f.items.some(i => i.batchId === b.id));
+    return this.batches().filter(b => b.status === 'PRONTO'
+      && (this.availableFor(b, f) > 0 || f.items.some(i => i.batchId === b.id)));
   }
 
   pickBatch(it: ItemRow, batchId: string): void {
     it.batchId = batchId;
-    const b = this.batch(batchId);
-    if (b && !it.unitPrice) it.unitPrice = b.salePrice;
   }
 
-  formTotals(f: SaleForm): { subtotal: number; total: number; cost: number } {
+  /**
+   * Mesma regra do servidor: o preço é o do pacote; ao editar, os itens que já estavam na venda mantêm o
+   * valor registrado nela.
+   */
+  itemPrice(f: SaleForm, index: number): number | null {
+    const batchId = f.items[index].batchId;
+    if (!batchId) return null;
+    const recorded = f.id ? (this.sales().find(s => s.id === f.id)?.items ?? []).filter(i => i.batchId === batchId) : [];
+    const position = f.items.slice(0, index).filter(i => i.batchId === batchId).length;
+    return recorded[position]?.unitPrice ?? this.batch(batchId)?.salePrice ?? null;
+  }
+
+  formatPercent(n: number): string {
+    return `${n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`;
+  }
+
+  formTotals(f: SaleForm): { subtotal: number; discount: number; total: number; cost: number } {
     let subtotal = 0;
     let cost = 0;
-    for (const it of f.items) {
+    f.items.forEach((it, i) => {
       const q = Number(it.quantity) || 0;
-      subtotal += q * (Number(it.unitPrice) || 0);
+      subtotal += Math.round(q * (this.itemPrice(f, i) ?? 0) * 100) / 100;
       cost += q * (this.batch(it.batchId)?.unitCost ?? 0);
-    }
-    return { subtotal, total: subtotal - (Number(f.discount) || 0), cost };
+    });
+    const discount = discountAmount(f.discountType, Number(f.discount) || 0, subtotal);
+    return { subtotal, discount, total: Math.round((subtotal - discount) * 100) / 100, cost };
   }
 
   newSale(): void {
     this.formError.set('');
     this.loadBatches();
-    this.form.set({ id: null, date: isoDate(), customer: '', payment: 'PIX', discount: null, note: '',
-      items: [{ batchId: '', quantity: 1, unitPrice: null }] });
+    this.form.set({ id: null, date: isoDate(), customer: '', payment: 'PIX', discountType: 'PERCENT', discount: null, note: '',
+      items: [{ batchId: '', quantity: 1 }] });
   }
 
   editSale(s: Sale): void {
     this.formError.set('');
     this.form.set({
-      id: s.id, date: s.date, customer: s.customer, payment: s.payment, discount: s.discount || null, note: s.note ?? '',
-      items: s.items.map(i => ({ batchId: i.batchId, quantity: i.quantity, unitPrice: i.unitPrice })),
+      id: s.id, date: s.date, customer: s.customer, payment: s.payment,
+      // Vendas antigas só têm o desconto em reais.
+      discountType: s.discountPercent !== null ? 'PERCENT' : s.discount > 0 ? 'AMOUNT' : 'PERCENT',
+      discount: s.discountPercent ?? (s.discount || null), note: s.note ?? '',
+      items: s.items.map(i => ({ batchId: i.batchId, quantity: i.quantity })),
     });
   }
 
@@ -296,9 +392,14 @@ export class SalesComponent implements OnInit {
     if (!f.items.length || f.items.some(i => !i.batchId || !(Number(i.quantity) >= 1))) {
       return this.formError.set('Escolha o pacote e a quantidade em todos os itens.');
     }
+    const value = Number(f.discount) || 0;
+    if (value < 0 || (f.discountType === 'PERCENT' && value > 100)) {
+      return this.formError.set('O desconto deve ser positivo e, em %, no máximo 100%.');
+    }
     const req = {
-      date: f.date, customer: f.customer, payment: f.payment, discount: Number(f.discount) || 0, note: f.note || null,
-      items: f.items.map(i => ({ batchId: i.batchId, quantity: Math.floor(Number(i.quantity)), unitPrice: Number(i.unitPrice) || 0 })),
+      date: f.date, customer: f.customer, payment: f.payment, note: f.note || null,
+      discountType: value > 0 ? f.discountType : null, discountValue: value,
+      items: f.items.map(i => ({ batchId: i.batchId, quantity: Math.floor(Number(i.quantity)) })),
     };
     this.busy.set(true);
     (f.id ? this.api.updateSale(f.id, req) : this.api.createSale(req)).subscribe({

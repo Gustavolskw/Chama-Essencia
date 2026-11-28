@@ -20,7 +20,8 @@ import { CATEGORIES, Material, Purchase, UNITS } from '../core/models';
         @if (error()) { <div class="error">{{ error() }}</div> }
         @if (purchase()?.consumed) {
           <div class="warning">Já foram usados {{ purchase()!.consumed }} {{ purchase()!.unit }} deste lote em pacotes.
-            A quantidade não pode ficar abaixo disso; alterar o preço recalcula o custo desses pacotes.</div>
+            A quantidade não pode ficar abaixo disso. Alterar o preço recalcula só os pacotes ainda em produção;
+            pacotes concluídos mantêm o custo e o preço da época.</div>
         }
 
         @if (!newMaterial) {

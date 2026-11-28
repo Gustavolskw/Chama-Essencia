@@ -15,6 +15,15 @@ import org.springframework.data.mongodb.core.mapping.Document;
 @Document("batches")
 public class ProductionBatch {
 
+    public enum Status {
+        /** Insumos já baixados; as velas ainda não existem no estoque (só podem ser reservadas em pedidos). */
+        EM_PRODUCAO,
+        /** Concluído: cada vela está no estoque de velas prontas e pode ser vendida. */
+        PRONTO,
+        /** Concluído sem nenhuma vela boa: os insumos foram consumidos e registrados como perda. */
+        PERDA_TOTAL
+    }
+
     @Id
     private String id;
     private long number;
@@ -31,9 +40,39 @@ public class ProductionBatch {
     /** Preço de venda definido manualmente (null = usa o preço sugerido). */
     private Double salePrice;
     private String note;
+    /** Sem valor inicial de propósito: pacotes antigos (sem o campo) são convertidos no start. */
+    private Status status;
+    /** Velas boas informadas ao finalizar (null enquanto em produção). */
+    private Integer goodQuantity;
+    private LocalDate finishedAt;
     private Instant createdAt = Instant.now();
     private Instant updatedAt = Instant.now();
 
+    public boolean isReady() {
+        return status == Status.PRONTO;
+    }
+
+    /** Concluído (Pronto ou Perda total): não pode mais ser alterado nem removido. */
+    public boolean isConcluded() {
+        return status == Status.PRONTO || status == Status.PERDA_TOTAL;
+    }
+
+    /** Velas que este pacote fornece: as boas, quando concluído; as planejadas, enquanto em produção. */
+    public int capacity() {
+        return isConcluded() && goodQuantity != null ? goodQuantity : quantity;
+    }
+
+    /** Velas perdidas na produção. */
+    public int losses() {
+        return quantity - capacity();
+    }
+
+    public Status getStatus() { return status; }
+    public void setStatus(Status status) { this.status = status; }
+    public Integer getGoodQuantity() { return goodQuantity; }
+    public void setGoodQuantity(Integer goodQuantity) { this.goodQuantity = goodQuantity; }
+    public LocalDate getFinishedAt() { return finishedAt; }
+    public void setFinishedAt(LocalDate finishedAt) { this.finishedAt = finishedAt; }
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
     public long getNumber() { return number; }

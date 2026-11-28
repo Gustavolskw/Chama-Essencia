@@ -19,7 +19,10 @@ import { BrlPipe, PctPipe, priceFor } from '../core/format';
           pavio...). Cada compra vira um <em>lote</em> com custo unitário = preço pago ÷ quantidade.</li>
         <li><strong><a routerLink="/producao">Produção</a></strong> — crie um pacote (ex.: 10 velas de Natal), informe a
           receita por vela e marque se é <em>normal</em> ou <em>sazonal</em>. O pacote consome os insumos do estoque e
-          calcula custo e preço.</li>
+          calcula custo e preço. Quando terminar, <strong>conclua</strong> o pacote informando as velas boas: elas entram
+          no estoque de velas prontas com o preço fixo.</li>
+        <li><strong><a routerLink="/pedidos">Pedidos</a></strong> — registre quem pediu e quais velas. O pedido reserva
+          velas prontas ou de pacotes em produção e, ao ser marcado como <em>Vendido</em>, vira uma venda.</li>
         <li><strong><a routerLink="/vendas">Vendas</a></strong> — registre as velas vendidas, o preço e para quem foi.</li>
         <li><strong><a routerLink="/balanco">Balanço</a></strong> — veja faturamento, custo do que foi vendido, lucro,
           compras e quanto vale o estoque.</li>
@@ -150,18 +153,20 @@ import { BrlPipe, PctPipe, priceFor } from '../core/format';
 
       <details>
         <summary>O que acontece quando eu edito (recalculo) um pacote?</summary>
-        <p>O consumo anterior volta para o estoque e o pacote consome de novo com os dados atuais (quantidade de velas,
-          receita, custos adicionais e margens). O resumo mostra a simulação antes de salvar. Se faltar estoque, o botão
-          de salvar fica bloqueado e a linha do insumo fica vermelha mostrando quanto falta.</p>
-        <p>As margens ficam <em>copiadas</em> no pacote: mudar o cadastro de margens não altera pacotes antigos. Para
-          aplicar as margens atuais, use "Usar margens do cadastro" no pacote e salve.</p>
+        <p>Só pacotes <strong>em produção</strong> podem ser editados: o consumo anterior volta para o estoque e o pacote
+          consome de novo com os dados atuais. O resumo mostra a simulação antes de salvar; se faltar estoque, o botão fica
+          bloqueado. Depois de <strong>concluído</strong> (Pronto ou Perda total), o pacote não muda mais: insumos, custo,
+          preço e velas ficam fixos, e ele não pode ser excluído.</p>
+        <p>As margens ficam <em>copiadas</em> no pacote: mudar o cadastro de margens não altera pacotes existentes. Para
+          aplicar as margens atuais a um pacote em produção, use "Usar margens do cadastro" e salve.</p>
       </details>
 
       <details>
         <summary>Corrigi o preço de uma compra. Os pacotes mudam?</summary>
-        <p>Sim. O custo dos pacotes que usaram aquele lote é recalculado automaticamente, e com ele o custo das vendas e
-          o balanço. A quantidade de uma compra pode ser corrigida, mas não pode ficar abaixo do que já foi consumido.
-          Uma compra só pode ser removida se nada dela foi usado.</p>
+        <p>Só os pacotes ainda <strong>em produção</strong> são recalculados. Pacotes concluídos mantêm o custo e o preço
+          de quando foram concluídos, e por isso as vendas e o balanço deles não mudam. A quantidade de uma compra pode ser
+          corrigida, mas não pode ficar abaixo do que já foi consumido. Uma compra só pode ser removida se nada dela foi
+          usado.</p>
       </details>
 
       <details>
@@ -173,9 +178,10 @@ import { BrlPipe, PctPipe, priceFor } from '../core/format';
 
       <details>
         <summary>Preço sugerido ou preço manual?</summary>
-        <p>O <strong>preço sugerido</strong> é o resultado da fórmula. Se você preferir arredondar (ex.: R$ 25,90),
-          escolha "Definir manualmente". O resumo mostra a <strong>margem real</strong> com o preço escolhido e avisa se
-          ela ficou abaixo da margem aplicada. Esse preço é o que já vem preenchido nas vendas (dá para mudar em cada venda).</p>
+        <p>O <strong>preço sugerido</strong> é o resultado da fórmula. Enquanto o pacote está em produção, você pode
+          arredondar em "Definir manualmente" (ex.: R$ 25,90); o resumo mostra a <strong>margem real</strong> com o preço
+          escolhido. Ao concluir o pacote, esse preço fica <strong>fixo</strong>: é o valor de cada vela nos pedidos e nas
+          vendas. Descontos são dados no total do pedido ou da venda, em % ou em R$.</p>
       </details>
 
       <details>
@@ -212,6 +218,53 @@ import { BrlPipe, PctPipe, priceFor } from '../core/format';
         <summary>Taxas de cartão, marketplace, frete e embalagem entram automaticamente?</summary>
         <p>Não. Inclua taxas percentuais como <strong>margem personalizada</strong> (ex.: "Taxa da maquininha 4,99%") e
           custos fixos por vela como <strong>custo adicional</strong> no pacote (ex.: "Embalagem de presente R$ 1,50").</p>
+      </details>
+
+      <details>
+        <summary>Quais são os status de um pedido?</summary>
+        <p><strong>Aberto ⇄ Em produção ⇄ Pronto → Vendido</strong>. Os três primeiros podem ser <strong>Cancelados</strong>.
+          Você muda o status manualmente, mas o sistema só permite <strong>Pronto</strong> quando todas as velas do pedido
+          estão prontas (de pacotes Prontos) e com preço. Só um pedido Pronto pode virar Vendido.</p>
+        <p>Cada mudança fica no histórico do pedido, com data, hora e usuário. Pedidos não são apagados, só cancelados.</p>
+      </details>
+
+      <details>
+        <summary>Como um pedido escolhe as velas? O que é "reservada"?</summary>
+        <p>Cada item sai de um destes lugares:</p>
+        <ul>
+          <li><strong>Sem pacote (a produzir)</strong>: você só digita o nome. Não há preço e nada é reservado. Use
+            <strong>"Produzir para este item"</strong> para criar o pacote já ligado ao pedido.</li>
+          <li><strong>Pacote em produção</strong>: as velas ficam reservadas no pacote, ainda sem preço.</li>
+          <li><strong>Velas prontas</strong>: velas específicas (ex.: 5-01) ficam reservadas, com preço.</li>
+        </ul>
+        <p>Velas reservadas não podem ser vendidas por fora nem usadas em outro pedido. Cancelar o pedido libera todas.
+          Se um pacote não tiver velas suficientes, divida o item entre pacotes.</p>
+      </details>
+
+      <details>
+        <summary>Como funcionam o preço e o desconto no pedido?</summary>
+        <p>O preço de cada vela é sempre o do <strong>pacote concluído</strong> e não pode ser editado. Enquanto a vela não
+          está pronta, o item fica sem preço. O <strong>desconto é do pedido</strong>, em % ou em R$, e segue para a venda.
+          Exemplo: 2 velas de R$ 17,00 = R$ 34,00; com 10% de desconto (R$ 3,40), o total é R$ 30,60. O desconto em %
+          acompanha o valor se você mudar as velas; 100% serve para brinde. A venda direta (tela Vendas) segue a mesma regra.</p>
+      </details>
+
+      <details>
+        <summary>Marquei como Vendido. Posso corrigir?</summary>
+        <p>Pedido vendido não pode ser alterado, e a venda gerada não pode ser editada. A única exceção é informar a
+          <strong>data de entrega real</strong>, caso tenha ficado em branco, uma única vez. Se houver erro, use
+          <strong>Estornar</strong> (no pedido ou em Vendas): a venda é removida, as velas voltam ao estoque e o pedido
+          fica Cancelado, com os dados originais. Depois use <strong>"Duplicar pedido"</strong> para refazer.</p>
+      </details>
+
+      <details>
+        <summary>E se algumas (ou todas as) velas não derem certo?</summary>
+        <p>Ao <strong>concluir o pacote</strong>, informe quantas saíram boas. Com <strong>perdas parciais</strong>, o custo
+          do pacote é dividido só pelas boas, então o custo por vela sobe e o preço sugerido também. Com
+          <strong>perda total</strong>, nenhuma vela entra no estoque e o custo do pacote aparece no Balanço como perda.</p>
+        <p>Se faltarem velas para pedidos que reservaram o pacote, os <strong>mais antigos</strong> são atendidos primeiro e
+          o que faltar volta para "a produzir", com registro no histórico. A tela mostra os pedidos afetados antes de você
+          confirmar. A conclusão é definitiva: pacote concluído não é alterado, reaberto nem excluído.</p>
       </details>
 
       <details>

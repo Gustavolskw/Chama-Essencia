@@ -6,8 +6,10 @@ import { ApiService } from '../../core/api.service';
 import { errorMessage } from '../../core/auth.interceptor';
 import { BrlPipe, DateBrPipe, PctPipe, QtyPipe, isoDate } from '../../core/format';
 import {
-  AppliedMargin, Batch, BatchItem, BatchRequest, ExtraCost, ItemMode, Margin, MarginType, Material,
+  AppliedMargin, BATCH_STATUS, Batch, BatchItem, BatchRequest, BatchStatus, CANDLE_STATUS, Candle, CandleStatus,
+  ExtraCost, ItemMode, Margin, MarginType, Material, Order,
 } from '../../core/models';
+import { FinishBatchComponent } from '../../shared/finish-batch.component';
 import { PurchaseFormComponent } from '../../shared/purchase-form.component';
 
 interface ItemRow {
@@ -22,21 +24,94 @@ interface MarginRow extends AppliedMargin {
 
 @Component({
   selector: 'app-batch-editor',
-  imports: [FormsModule, RouterLink, BrlPipe, PctPipe, QtyPipe, DateBrPipe, PurchaseFormComponent],
+  imports: [FormsModule, RouterLink, BrlPipe, PctPipe, QtyPipe, DateBrPipe, PurchaseFormComponent, FinishBatchComponent],
   template: `
     <div class="page-head">
       <a routerLink="/producao" class="back">← Pacotes</a>
-      <h1>{{ batchId ? 'Pacote nº ' + (original()?.number ?? '') : 'Novo pacote de produção' }}</h1>
-      @if (batchId) {
-        <button class="btn danger" type="button" (click)="remove()" [disabled]="(original()?.sold ?? 0) > 0"
-                [title]="(original()?.sold ?? 0) > 0 ? 'Pacote com vendas não pode ser removido' : 'Remover e devolver os insumos ao estoque'">Remover</button>
+      <h1>{{ batchId ? 'Pacote nº ' + (original()?.number ?? '') : 'Novo pacote de produção' }}
+        @if (batchId && original(); as o) { <span [class]="'tag status bt-' + o.status">{{ statusLabel(o.status) }}</span> }
+      </h1>
+      @if (batchId && original(); as o) {
+        @if (o.status === 'EM_PRODUCAO') {
+          <button class="btn" type="button" (click)="finishing.set(true)" [disabled]="dirty()"
+                  [title]="dirty() ? 'Salve as alterações antes' : 'Informar as velas boas (ou a perda) e concluir'">Concluir pacote</button>
+          <button class="btn danger" type="button" (click)="remove()" [disabled]="o.reserved > 0"
+                  [title]="o.reserved > 0 ? 'Há velas reservadas em pedidos' : 'Remover e devolver os insumos ao estoque'">Remover</button>
+        } @else {
+          <a class="btn ghost" routerLink="/producao/novo" [queryParams]="{ copiar: o.id }">Repetir receita</a>
+        }
       }
     </div>
+
+    @if (forOrder(); as fo) {
+      <div class="warning">Produzindo para o <a [routerLink]="['/pedidos', fo.order.id]">pedido nº {{ fo.order.number }}</a>
+        ({{ fo.order.customer }}): {{ fo.quantity }}× {{ fo.productName }}@if (fo.note) { — {{ fo.note }} }.
+        Ao criar, as velas deste pacote ficam reservadas para o item.</div>
+    }
 
     @if (error()) { <div class="error">{{ error() }}</div> }
     @if (saved()) { <div class="success">{{ saved() }}</div> }
 
     <div class="layout">
+      @if (concluded() && original(); as o) {
+      <div class="main">
+        <div class="warning locked">Pacote <strong>concluído</strong> em {{ o.finishedAt | dateBr }}: insumos, custos,
+          preço e velas são definitivos.</div>
+        <section class="card">
+          <h2>Identificação</h2>
+          <dl class="facts">
+            <div><dt>Produto</dt><dd>{{ o.name }}</dd></div>
+            <div><dt>Data de produção</dt><dd>{{ o.date | dateBr }}</dd></div>
+            <div><dt>Velas do pacote</dt><dd>{{ o.quantity }}</dd></div>
+            <div><dt>Boas / perdidas</dt><dd>{{ o.goodQuantity }} / {{ o.losses }}</dd></div>
+            <div><dt>Precificação</dt><dd>{{ o.seasonal ? 'Sazonal' : 'Normal' }}</dd></div>
+            <div><dt>Observação</dt><dd>{{ o.note || '—' }}</dd></div>
+          </dl>
+        </section>
+        <section class="card">
+          <h2>Insumos consumidos</h2>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>Insumo</th><th class="r">Por vela</th><th class="r">Total</th><th class="r">Custo</th><th>Lotes (compras)</th></tr></thead>
+              <tbody>
+                @for (it of o.items; track it.materialId) {
+                  <tr>
+                    <td><strong>{{ it.materialName }}</strong></td>
+                    <td class="r">{{ it.perUnit | qty: it.unit }}</td>
+                    <td class="r">{{ it.total | qty: it.unit }}</td>
+                    <td class="r">{{ it.cost | brl }}</td>
+                    <td class="muted">@for (a of it.allocations; track a.lotId) { <div>{{ a.purchaseDate | dateBr }}: {{ a.quantity | qty: it.unit }} × {{ a.unitCost | brl: true }}</div> }</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          @if (o.extraCosts.length) {
+            <p class="hint">Custos adicionais por vela:
+              @for (c of o.extraCosts; track $index; let last = $last) { {{ c.description }} {{ c.amount | brl }}{{ last ? '' : ' · ' }} }</p>
+          }
+          @if (o.margins.length) {
+            <p class="hint">Margens: @for (m of o.margins; track $index; let last = $last) { {{ m.name }} {{ m.percent | pct }}{{ last ? '' : ' · ' }} }</p>
+          }
+        </section>
+        @if (o.status === 'PRONTO') {
+          <section class="card">
+            <h2>Velas prontas deste pacote</h2>
+            <p class="hint" style="margin: -6px 0 10px">Cada vela tem um código. Veja todas em
+              <a routerLink="/estoque" [queryParams]="{ aba: 'velas' }">Estoque → Velas prontas</a>.</p>
+            <div class="candle-chips">
+              @for (c of candles(); track c.code) {
+                @if (c.orderId) {
+                  <a [class]="'tag cd-' + c.status" [routerLink]="['/pedidos', c.orderId]" [title]="candleTitle(c)">{{ c.code }} · {{ candleLabel(c.status) }}</a>
+                } @else {
+                  <span [class]="'tag cd-' + c.status" [title]="candleTitle(c)">{{ c.code }} · {{ candleLabel(c.status) }}</span>
+                }
+              }
+            </div>
+          </section>
+        }
+      </div>
+      } @else {
       <form class="main" (input)="changed()" (change)="changed()" (ngSubmit)="save()">
         <section class="card">
           <h2>Identificação</h2>
@@ -53,7 +128,7 @@ interface MarginRow extends AppliedMargin {
             <div class="field">
               <label for="bq">Velas produzidas</label>
               <input id="bq" name="bq" type="number" min="1" step="1" [(ngModel)]="quantity" required>
-              @if ((original()?.sold ?? 0) > 0) { <p class="hint">{{ original()!.sold }} já vendida(s)</p> }
+              @if (original()?.reserved) { <p class="hint">{{ original()!.reserved }} reservada(s) em pedidos</p> }
             </div>
           </div>
           <div class="type-switch" role="radiogroup" aria-label="Tipo de precificação">
@@ -193,21 +268,30 @@ interface MarginRow extends AppliedMargin {
             <textarea id="bnote" name="bnote" [(ngModel)]="note" maxlength="1000" rows="2"></textarea>
           </div>
           <div class="form-actions">
-            <a class="btn ghost" routerLink="/producao">Cancelar</a>
+            <a class="btn ghost" [routerLink]="forOrder() ? ['/pedidos', forOrder()!.order.id] : ['/producao']">Cancelar</a>
             <button class="btn" type="submit" [disabled]="busy() || !!preview()?.hasShortage">
-              {{ batchId ? 'Salvar e recalcular' : 'Criar pacote e consumir estoque' }}
+              {{ batchId ? 'Salvar e recalcular' : forOrder() ? 'Criar pacote para o pedido' : 'Criar pacote e consumir estoque' }}
             </button>
           </div>
           @if (preview()?.hasShortage) { <p class="hint neg" style="text-align: right">Falta estoque de algum insumo. Registre a compra ou reduza as quantidades.</p> }
         </section>
       </form>
+      }
 
       <aside class="summary card">
         <h2>Resumo do cálculo</h2>
+        @if (preview()?.status === 'PERDA_TOTAL') {
+          <div class="error"><strong>Perda total:</strong> nenhuma vela ficou boa.</div>
+          <dl>
+            <dt>Materiais do pacote</dt><dd>{{ preview()!.materialCost | brl }}</dd>
+            <dt class="strong">Custo registrado como perda</dt><dd class="strong big">{{ preview()!.totalCost | brl }}</dd>
+          </dl>
+        } @else {
         @if (preview(); as p) {
           <dl>
             <dt>Materiais por vela</dt><dd>{{ p.materialCostPerUnit | brl: true }}</dd>
             <dt>Custos adicionais por vela</dt><dd>{{ p.extraCostPerUnit | brl }}</dd>
+            @if (p.losses) { <dt>Perdas rateadas ({{ p.losses }} vela(s))</dt><dd>{{ p.lossCostPerUnit | brl: true }}</dd> }
             <dt class="strong">Custo de produção por vela</dt><dd class="strong">{{ p.unitCost | brl }}</dd>
             <dt>Custo do pacote ({{ p.quantity }} velas)</dt><dd>{{ p.totalCost | brl }}</dd>
           </dl>
@@ -227,11 +311,11 @@ interface MarginRow extends AppliedMargin {
             </div>
           </div>
           <dl>
-            <dt class="strong">Preço de venda {{ p.manualPrice ? '(manual)' : '(sugerido)' }}</dt><dd class="strong big">{{ p.salePrice | brl }}</dd>
+            <dt class="strong">Preço de venda {{ concluded() ? '(fixo)' : p.manualPrice ? '(manual)' : '(sugerido)' }}</dt><dd class="strong big">{{ p.salePrice | brl }}</dd>
             <dt>Lucro por vela</dt><dd [class.pos]="p.profitPerUnit > 0" [class.neg]="p.profitPerUnit < 0">{{ p.profitPerUnit | brl }}</dd>
             <dt>Margem real sobre o preço</dt><dd>{{ p.realMarginPercent | pct }}</dd>
             <dt>Markup equivalente sobre o custo</dt><dd>{{ p.markupPercent | pct }}</dd>
-            <dt>Lucro do pacote (todas vendidas)</dt><dd>{{ p.profitPerUnit * p.quantity | brl }}</dd>
+            <dt>Lucro do pacote (todas vendidas)</dt><dd>{{ p.profitPerUnit * p.goodQuantity | brl }}</dd>
           </dl>
           @if (p.realMarginPercent < p.appliedPercent - 0.01 && p.manualPrice) {
             <div class="warning small">O preço manual está abaixo do sugerido: a margem real ({{ p.realMarginPercent | pct }})
@@ -239,17 +323,24 @@ interface MarginRow extends AppliedMargin {
           }
           @if (batchId) {
             <hr>
+            @if (!concluded()) { <p class="hint">O preço fica fixo quando o pacote for concluído.</p> }
             <dl>
               <dt>Vendidas</dt><dd>{{ p.sold }}</dd>
-              <dt>Disponíveis</dt><dd>{{ p.available }}</dd>
+              <dt>Reservadas em pedidos</dt><dd>{{ p.reserved }}</dd>
+              <dt>Livres</dt><dd>{{ p.available }}</dd>
             </dl>
           }
         } @else {
           <p class="muted">Preencha a quantidade de velas e os insumos para ver o custo e o preço.</p>
         }
+        }
         @if (previewError()) { <div class="error small">{{ previewError() }}</div> }
       </aside>
     </div>
+
+    @if (finishing() && original(); as o) {
+      <app-finish-batch [batch]="o" (done)="finished($event)" (cancel)="finishing.set(false)" />
+    }
 
     @if (purchaseOpen()) {
       <app-purchase-form [materials]="materials()" (saved)="purchaseSaved($event.materialId)" (cancel)="purchaseOpen.set(false)" />
@@ -257,8 +348,15 @@ interface MarginRow extends AppliedMargin {
   `,
   styles: `
     .back { text-decoration: none; color: var(--muted); flex-basis: 100%; }
+    .tag.status { font-family: var(--font); font-size: 13px; padding: 2px 12px; vertical-align: middle; margin-left: 8px; }
+    .candle-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .locked { margin: 0; }
+    .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 0; }
+    .facts dt { color: var(--muted); }
+    .facts dd { margin: 0; text-align: left; font-weight: 600; }
+    .candle-chips a { text-decoration: none; }
     .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
-    .main { display: grid; gap: 16px; }
+    .main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
     .summary { position: sticky; top: 72px; }
     .section-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
     .section-head h2 { margin: 0; }
@@ -302,7 +400,7 @@ interface MarginRow extends AppliedMargin {
     .prices div.seasonal.active { border-color: var(--seasonal); background: var(--seasonal-soft); }
     .small { font-size: 12px; margin-top: 12px; }
     @media (max-width: 960px) {
-      .layout { grid-template-columns: 1fr; }
+      .layout { grid-template-columns: minmax(0, 1fr); }
       .summary { position: static; order: -1; }
     }
   `,
@@ -313,6 +411,16 @@ export class BatchEditorComponent implements OnInit, OnDestroy {
   private router = inject(Router);
 
   batchId: string | null = null;
+  /** "Produzir para este item": pedido e item que receberão as velas deste pacote. */
+  forOrder = signal<{ order: Order; lineId: string; productName: string; note: string | null; quantity: number } | null>(null);
+  candles = signal<Candle[]>([]);
+  finishing = signal(false);
+  private snapshot = '';
+  /** Pronto ou Perda total: a tela vira somente leitura. */
+  concluded = computed(() => {
+    const o = this.original();
+    return !!o && o.status !== 'EM_PRODUCAO';
+  });
   original = signal<Batch | null>(null);
   materials = signal<Material[]>([]);
   registeredMargins: Margin[] = [];
@@ -350,6 +458,8 @@ export class BatchEditorComponent implements OnInit, OnDestroy {
     this.batchId = this.route.snapshot.paramMap.get('id');
     const copyFrom = this.route.snapshot.queryParamMap.get('copiar');
     const source = this.batchId ?? copyFrom;
+    const orderParam = this.route.snapshot.queryParamMap.get('pedido');
+    const lineParam = this.route.snapshot.queryParamMap.get('item');
 
     this.sub = this.previewTrigger.pipe(
       debounceTime(350),
@@ -371,7 +481,8 @@ export class BatchEditorComponent implements OnInit, OnDestroy {
       margins: this.api.margins(),
       settings: this.api.settings(),
       batches: this.api.batches(),
-    }).subscribe(({ materials, margins, settings, batches }) => {
+      order: orderParam && !this.batchId ? this.api.order(orderParam) : of(null),
+    }).subscribe(({ materials, margins, settings, batches, order }) => {
       this.materials.set(materials);
       this.registeredMargins = margins;
       this.productNames.set([...new Set(batches.map(b => b.name))].sort());
@@ -383,8 +494,79 @@ export class BatchEditorComponent implements OnInit, OnDestroy {
         this.marginRows = margins.map(m => this.row(m, m.defaultSelected));
         this.items = [{ materialId: '', mode: 'PER_UNIT', amount: null }];
       }
-      this.changed();
+      if (order) this.startForOrder(order, lineParam, batches);
+      if (this.batchId) {
+        this.snapshot = this.fingerprint();
+        this.loadCandles();
+      }
+      if (this.concluded()) {
+        this.preview.set(this.original());
+      } else {
+        this.changed();
+      }
     });
+  }
+
+  /** Preenche nome e quantidade do item; a receita vem do último pacote com o mesmo nome, se houver. */
+  private startForOrder(order: Order, lineId: string | null, batches: Batch[]): void {
+    const line = order.lines.find(l => l.lineId === lineId);
+    if (!line || line.batchId) {
+      this.error.set('Este item do pedido não está mais disponível para produção.');
+      return;
+    }
+    const recipe = batches.find(b => b.name.toLowerCase() === line.productName.toLowerCase());
+    if (recipe) this.fill(recipe, false);
+    this.name = line.productName;
+    this.quantity = line.quantity;
+    this.note = `Pedido nº ${order.number} - ${order.customer}`;
+    this.forOrder.set({ order, lineId: line.lineId, productName: line.productName, note: line.note, quantity: line.quantity });
+  }
+
+  private fingerprint(): string {
+    return JSON.stringify(this.request(false));
+  }
+
+  /** Há alterações não salvas (Pronto/Reabrir usam o que está gravado). */
+  dirty(): boolean {
+    return !this.concluded() && !!this.batchId && !!this.snapshot && this.fingerprint() !== this.snapshot;
+  }
+
+  private loadCandles(): void {
+    if (this.batchId && this.original()?.status === 'PRONTO') {
+      this.api.candles(this.batchId).subscribe(list => this.candles.set(list));
+    } else {
+      this.candles.set([]);
+    }
+  }
+
+  statusLabel(s: BatchStatus): string {
+    return BATCH_STATUS[s];
+  }
+
+  candleLabel(s: CandleStatus): string {
+    return CANDLE_STATUS[s];
+  }
+
+  candleTitle(c: Candle): string {
+    if (c.status === 'RESERVADA') return `Pedido nº ${c.orderNumber} - ${c.customer}`;
+    if (c.status === 'VENDIDA') return `Venda nº ${c.saleNumber} - ${c.customer}` + (c.orderNumber ? ` (pedido nº ${c.orderNumber})` : '');
+    return 'Livre para venda ou pedido';
+  }
+
+  finished(b: Batch): void {
+    this.finishing.set(false);
+    this.applySaved(b, b.status === 'PERDA_TOTAL'
+      ? 'Pacote registrado como perda total.'
+      : `Pacote Pronto: ${b.goodQuantity} vela(s) no estoque de velas prontas.`);
+  }
+
+  private applySaved(b: Batch, message: string): void {
+    this.original.set(b);
+    this.preview.set(b);
+    this.error.set('');
+    this.saved.set(message);
+    this.snapshot = this.fingerprint();
+    this.loadCandles();
   }
 
   ngOnDestroy(): void {
@@ -523,6 +705,16 @@ export class BatchEditorComponent implements OnInit, OnDestroy {
     const req = this.request(false)!;
     this.busy.set(true);
     this.error.set('');
+    const fo = this.forOrder();
+    if (fo) {
+      this.api.produceForOrder(fo.order.id, fo.lineId, fo.order.version, req).subscribe({
+        next: r => this.router.navigate(['/pedidos', r.order.id], {
+          state: { saved: `Pacote nº ${r.batchNumber} criado e reservado para o pedido. Conclua o pacote quando terminar.` },
+        }),
+        error: err => { this.busy.set(false); this.error.set(errorMessage(err)); },
+      });
+      return;
+    }
     const call = this.batchId ? this.api.updateBatch(this.batchId, req) : this.api.createBatch(req);
     call.subscribe({
       next: b => {
@@ -531,10 +723,12 @@ export class BatchEditorComponent implements OnInit, OnDestroy {
           this.original.set(b);
           this.preview.set(b);
           this.saved.set('Pacote salvo e recalculado. O estoque foi ajustado.');
+          this.snapshot = this.fingerprint();
+          this.loadCandles();
           this.api.materials().subscribe(list => this.materials.set(list));
         } else {
           this.router.navigate(['/producao', b.id],
-            { state: { saved: `Pacote nº ${b.number} criado. Os insumos foram baixados do estoque.` } });
+            { state: { saved: `Pacote nº ${b.number} criado em produção. Os insumos foram baixados; quando terminar, use "Concluir pacote".` } });
         }
       },
       error: err => { this.busy.set(false); this.error.set(errorMessage(err)); },

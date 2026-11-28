@@ -4,6 +4,8 @@ import { BalanceComponent } from './pages/balance.component';
 import { EstimateComponent } from './pages/estimate.component';
 import { HelpComponent } from './pages/help.component';
 import { LoginComponent } from './pages/login.component';
+import { OrderEditorComponent } from './pages/orders/order-editor.component';
+import { OrdersComponent } from './pages/orders/orders.component';
 import { BatchEditorComponent } from './pages/production/batch-editor.component';
 import { ProductionComponent } from './pages/production/production.component';
 import { ProfileComponent } from './pages/profile.component';
@@ -20,6 +22,11 @@ export const routes: Routes = [
   { path: 'producao', component: ProductionComponent, canActivate: [authGuard] },
   { path: 'producao/novo', component: BatchEditorComponent, canActivate: [authGuard] },
   { path: 'producao/:id', component: BatchEditorComponent, canActivate: [authGuard] },
+  { path: 'pedidos', component: OrdersComponent, canActivate: [authGuard] },
+  { path: 'pedidos/novo', component: OrderEditorComponent, canActivate: [authGuard],
+    canDeactivate: [(c: OrderEditorComponent) => c.canLeave()] },
+  { path: 'pedidos/:id', component: OrderEditorComponent, canActivate: [authGuard],
+    canDeactivate: [(c: OrderEditorComponent) => c.canLeave()] },
   { path: 'estoque', component: StockComponent, canActivate: [authGuard] },
   { path: 'vendas', component: SalesComponent, canActivate: [authGuard] },
   { path: 'balanco', component: BalanceComponent, canActivate: [authGuard] },

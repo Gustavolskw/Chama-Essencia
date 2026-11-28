@@ -1,3 +1,10 @@
+/* A fonte dos títulos desenha "º" igual a um "o" ("no" em vez de "nº"): os ordinais usam a fonte do sistema. */
+@font-face {
+  font-family: "Ordinais";
+  src: local("Segoe UI"), local("Roboto"), local("Helvetica Neue"), local("Arial");
+  unicode-range: U+00AA, U+00BA;
+}
+
 /*
  * Paleta oficial Chama e Essência:
  *   Bordô     #722536  cor principal e identidade da marca
@@ -44,7 +51,7 @@
   --shadow: 0 1px 2px rgba(26, 26, 26, .05), 0 6px 20px rgba(26, 26, 26, .05);
   --radius: 12px;
   --font: "Fira Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-brand: "Urbanist", "Fira Sans", system-ui, sans-serif;
+  --font-brand: "Ordinais", "Urbanist", "Fira Sans", system-ui, sans-serif;
   color-scheme: light;
 }
 
@@ -281,3 +288,20 @@ router-outlet + * { display: block; animation: page-in .45s ease backwards; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Status de pedidos e situação dos itens */
+.tag.st-ABERTO { background: var(--surface-2); color: var(--text); }
+.tag.st-EM_PRODUCAO, .tag.sit-EM_PRODUCAO { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.tag.st-PRONTO, .tag.sit-RESERVADA { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.tag.st-VENDIDO, .tag.sit-VENDIDA { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.tag.st-CANCELADO, .tag.sit-CANCELADA { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+.tag.sit-A_PRODUZIR { background: var(--surface-2); color: var(--muted); }
+/* Status do pacote de produção e das velas prontas */
+.tag.bt-EM_PRODUCAO { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.tag.bt-PRONTO, .tag.cd-DISPONIVEL { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.tag.bt-PERDA_TOTAL { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+/* Valor que vem do pacote e não é editável. */
+.fixed-value { padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; font-weight: 600; min-height: 37px; }
+.discount-field { display: grid; grid-template-columns: 92px 1fr; gap: 6px; }
+.tag.cd-RESERVADA { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.tag.cd-VENDIDA { background: var(--surface-2); color: var(--muted); }

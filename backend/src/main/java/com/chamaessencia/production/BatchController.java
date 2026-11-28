@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.chamaessencia.production.BatchDtos.BatchRequest;
 import com.chamaessencia.production.BatchDtos.BatchView;
+import com.chamaessencia.production.BatchDtos.FinishPreview;
+import com.chamaessencia.production.BatchDtos.FinishRequest;
 
 import jakarta.validation.Valid;
 
@@ -24,9 +26,11 @@ import jakarta.validation.Valid;
 public class BatchController {
 
     private final BatchService service;
+    private final ProductionFlowService flow;
 
-    public BatchController(BatchService service) {
+    public BatchController(BatchService service, ProductionFlowService flow) {
         this.service = service;
+        this.flow = flow;
     }
 
     @GetMapping
@@ -54,6 +58,18 @@ public class BatchController {
     @PutMapping("/{id}")
     public BatchView update(@PathVariable String id, @Valid @RequestBody BatchRequest req) {
         return service.update(id, req);
+    }
+
+    /** Mostra quais pedidos perdem velas se o pacote for concluído com essa quantidade de velas boas. */
+    @GetMapping("/{id}/finish-preview")
+    public FinishPreview finishPreview(@PathVariable String id, @RequestParam int goodQuantity) {
+        return flow.preview(id, goodQuantity);
+    }
+
+    /** Conclui o pacote (Pronto ou Perda total). É definitivo. */
+    @PostMapping("/{id}/finish")
+    public BatchView finish(@PathVariable String id, @Valid @RequestBody FinishRequest req) {
+        return flow.finish(id, req);
     }
 
     @DeleteMapping("/{id}")

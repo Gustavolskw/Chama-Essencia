@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
   Balance, Batch, BatchRequest, Invite, Margin, Material, MaterialRequest, Purchase, PurchaseRequest,
-  Account, QuestionAnswer, Sale, SaleRequest, Settings, UserInfo,
+  Account, Candle, FinishPreview, Order, OrderRequest, OrderStatus, Payment, QuestionAnswer, Sale, SaleRequest, Settings, UserInfo,
 } from './models';
 
 type MarginRequest = Omit<Margin, 'id'>;
@@ -75,6 +75,61 @@ export class ApiService {
 
   deleteBatch(id: string): Observable<void> {
     return this.http.delete<void>(`/api/batches/${id}`);
+  }
+
+  finishPreview(id: string, goodQuantity: number): Observable<FinishPreview> {
+    return this.http.get<FinishPreview>(`/api/batches/${id}/finish-preview`, { params: { goodQuantity } });
+  }
+
+  finishBatch(id: string, body: { goodQuantity: number; date: string; totalLoss: boolean; expectedReleased: number }): Observable<Batch> {
+    return this.http.post<Batch>(`/api/batches/${id}/finish`, body);
+  }
+
+  candles(batchId?: string): Observable<Candle[]> {
+    return this.http.get<Candle[]>('/api/candles', { params: batchId ? { batchId } : {} });
+  }
+
+  // --- pedidos
+  orders(): Observable<Order[]> {
+    return this.http.get<Order[]>('/api/orders');
+  }
+
+  order(id: string): Observable<Order> {
+    return this.http.get<Order>(`/api/orders/${id}`);
+  }
+
+  createOrder(req: OrderRequest): Observable<Order> {
+    return this.http.post<Order>('/api/orders', req);
+  }
+
+  updateOrder(id: string, req: OrderRequest): Observable<Order> {
+    return this.http.put<Order>(`/api/orders/${id}`, req);
+  }
+
+  setOrderStatus(id: string, status: OrderStatus, version: number): Observable<Order> {
+    return this.http.post<Order>(`/api/orders/${id}/status`, { status, version });
+  }
+
+  cancelOrder(id: string, reason: string | null, version: number): Observable<Order> {
+    return this.http.post<Order>(`/api/orders/${id}/cancel`, { reason, version });
+  }
+
+  sellOrder(id: string, body: { saleDate: string; payment: Payment; deliveredDate: string | null; version: number }): Observable<Order> {
+    return this.http.post<Order>(`/api/orders/${id}/sell`, body);
+  }
+
+  reverseOrder(id: string, reason: string | null, version: number): Observable<Order> {
+    return this.http.post<Order>(`/api/orders/${id}/reverse`, { reason, version });
+  }
+
+  setOrderDelivery(id: string, deliveredDate: string, version: number): Observable<Order> {
+    return this.http.put<Order>(`/api/orders/${id}/delivery`, { deliveredDate, version });
+  }
+
+  produceForOrder(id: string, lineId: string, version: number, batch: BatchRequest):
+      Observable<{ order: Order; batchId: string; batchNumber: number }> {
+    return this.http.post<{ order: Order; batchId: string; batchNumber: number }>(
+      `/api/orders/${id}/produce`, { lineId, version, batch });
   }
 
   // --- vendas

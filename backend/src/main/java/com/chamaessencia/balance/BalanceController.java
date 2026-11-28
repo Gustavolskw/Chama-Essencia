@@ -15,9 +15,13 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.chamaessencia.common.ApiException;
+import com.chamaessencia.common.Dates;
 import com.chamaessencia.common.Num;
 import com.chamaessencia.production.BatchDtos.BatchView;
+import com.chamaessencia.order.Order;
+import com.chamaessencia.order.OrderRepository;
 import com.chamaessencia.production.BatchService;
+import com.chamaessencia.production.ProductionBatch;
 import com.chamaessencia.sale.SaleDtos.SaleItemView;
 import com.chamaessencia.sale.SaleDtos.SaleView;
 import com.chamaessencia.sale.SaleRepository;
@@ -44,7 +48,13 @@ public class BalanceController {
 
     public record BatchRow(String id, long number, String name, boolean seasonal, int produced, int soldInPeriod,
                            int available, double unitCost, double salePrice, double revenue, double cogs,
-                           double profit) {
+                           double profit,
+                           /** Custo do pacote quando teve perda total (0 nos demais). */
+                           double lossCost) {
+    }
+
+    /** Pedidos em aberto: valor previsto, que ainda NÃO é faturamento. */
+    public record OpenOrders(int count, int candles, double value, int unpricedCandles, int late) {
     }
 
     public record Balance(
@@ -61,16 +71,25 @@ public class BalanceController {
             /** Posição atual (independe do período). */
             double materialStockValue, int lowStockCount,
             int finishedCandles, double finishedStockCost, double finishedStockPotential,
-            List<MonthRow> months, List<CustomerRow> customers, List<BatchRow> batches) {
+            List<MonthRow> months, List<CustomerRow> customers, List<BatchRow> batches,
+            /** Posição atual de pedidos e produção. */
+            OpenOrders openOrders, int reservedCandles, int inProductionCandles, double inProductionCost,
+            /** Perdas dos pacotes concluídos no período (parciais e totais). */
+            int lostCandles,
+            /** Custo dos pacotes com perda total: não está no custo das velas vendidas. */
+            double totalLossCost,
+            double profitAfterLosses) {
     }
 
     private final SaleRepository sales;
     private final PurchaseRepository purchases;
     private final BatchService batchService;
     private final StockService stockService;
+    private final OrderRepository orders;
 
     public BalanceController(SaleRepository sales, PurchaseRepository purchases, BatchService batchService,
-                             StockService stockService) {
+                             StockService stockService, OrderRepository orders) {
+        this.orders = orders;
         this.sales = sales;
         this.purchases = purchases;
         this.batchService = batchService;
@@ -136,9 +155,9 @@ public class BalanceController {
         int produced = 0;
         for (BatchView b : periodBatches) {
             productionCost += b.totalCost();
-            produced += b.quantity();
+            produced += b.goodQuantity();
             double[] m = month(months, b.date());
-            m[5] += b.quantity();
+            m[5] += b.goodQuantity();
             m[6] += b.totalCost();
         }
 
@@ -146,12 +165,44 @@ public class BalanceController {
         double materialStock = materials.stream().mapToDouble(MaterialView::stockValue).sum();
         int low = (int) materials.stream().filter(MaterialView::lowStock).count();
         int finished = 0;
-        double finishedCost = 0, finishedPotential = 0;
+        int reservedCandles = 0;
+        int inProduction = 0;
+        double finishedCost = 0, finishedPotential = 0, inProductionCost = 0;
         for (BatchView b : allBatches) {
-            finished += Math.max(0, b.available());
-            finishedCost += Math.max(0, b.available()) * b.unitCost();
-            finishedPotential += Math.max(0, b.available()) * b.salePrice();
+            reservedCandles += b.reserved();
+            if (b.status() == ProductionBatch.Status.EM_PRODUCAO) {
+                // Os insumos já saíram do estoque: o valor fica "em produção" até o pacote ficar pronto.
+                inProduction += b.quantity();
+                inProductionCost += b.totalCost();
+                continue;
+            }
+            // Velas prontas que ainda estão na loja (livres + reservadas em pedidos).
+            int onHand = Math.max(0, b.goodQuantity() - b.sold());
+            finished += onHand;
+            finishedCost += onHand * b.unitCost();
+            finishedPotential += onHand * b.salePrice();
         }
+
+        int lostCandles = 0;
+        double totalLossCost = 0;
+        for (BatchView b : allBatches) {
+            if (b.finishedAt() == null || !SaleService.inRange(b.finishedAt(), from, to)) {
+                continue;
+            }
+            lostCandles += Math.max(0, b.losses());
+            // Perdas parciais já estão no custo das velas boas; a perda total não tem vela que carregue o custo.
+            if (b.status() == ProductionBatch.Status.PERDA_TOTAL) {
+                totalLossCost += b.totalCost();
+            }
+        }
+
+        List<Order> open = orders.findOpen();
+        double openValue = open.stream()
+                .mapToDouble(o -> Math.max(0, o.subtotal() - o.discountAmount()))
+                .sum();
+        OpenOrders openOrders = new OpenOrders(open.size(), open.stream().mapToInt(Order::candles).sum(),
+                Num.money(openValue), open.stream().mapToInt(Order::unpricedCandles).sum(),
+                (int) open.stream().filter(o -> o.isLate(Dates.today())).count());
 
         List<MonthRow> monthRows = new ArrayList<>();
         months.forEach((k, m) -> monthRows.add(new MonthRow(k, Num.money(m[0]), Num.money(m[1]),
@@ -166,9 +217,10 @@ public class BalanceController {
                 .filter(b -> perBatch.containsKey(b.id()) || SaleService.inRange(b.date(), from, to))
                 .map(b -> {
                     double[] acc = perBatch.getOrDefault(b.id(), new double[3]);
-                    return new BatchRow(b.id(), b.number(), b.name(), b.seasonal(), b.quantity(), (int) acc[0],
+                    return new BatchRow(b.id(), b.number(), b.name(), b.seasonal(), b.goodQuantity(), (int) acc[0],
                             b.available(), b.unitCost(), b.salePrice(), Num.money(acc[1]), Num.money(acc[2]),
-                            Num.money(acc[1] - acc[2]));
+                            Num.money(acc[1] - acc[2]),
+                            b.status() == ProductionBatch.Status.PERDA_TOTAL ? b.totalCost() : 0);
                 })
                 .toList();
 
@@ -178,7 +230,8 @@ public class BalanceController {
                 Num.money(revenue - purchasesTotal), Num.money(productionCost), produced, candlesSold,
                 periodSales.size(), periodSales.isEmpty() ? 0 : Num.money(revenue / periodSales.size()),
                 Num.money(materialStock), low, finished, Num.money(finishedCost), Num.money(finishedPotential),
-                monthRows, customerRows, batchRows);
+                monthRows, customerRows, batchRows, openOrders, reservedCandles, inProduction,
+                Num.money(inProductionCost), lostCandles, Num.money(totalLossCost), Num.money(gross - totalLossCost));
     }
 
     private static double[] month(Map<String, double[]> months, LocalDate date) {

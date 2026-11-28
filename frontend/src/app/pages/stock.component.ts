@@ -1,16 +1,18 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { ApiService } from '../core/api.service';
 import { errorMessage } from '../core/auth.interceptor';
 import { BrlPipe, DateBrPipe, QtyPipe } from '../core/format';
 import { CATEGORIES, Material, MaterialRequest, Purchase, UNITS } from '../core/models';
+import { CandleStockComponent } from '../shared/candle-stock.component';
 import { PurchaseFormComponent } from '../shared/purchase-form.component';
 
 type MaterialForm = MaterialRequest & { id: string | null };
 
 @Component({
   selector: 'app-stock',
-  imports: [FormsModule, BrlPipe, QtyPipe, DateBrPipe, PurchaseFormComponent],
+  imports: [FormsModule, BrlPipe, QtyPipe, DateBrPipe, PurchaseFormComponent, CandleStockComponent],
   template: `
     <div class="page-head">
       <h1>Estoque</h1>
@@ -37,9 +39,12 @@ type MaterialForm = MaterialRequest & { id: string | null };
     <div class="tabs" role="tablist">
       <button type="button" role="tab" [class.active]="tab() === 'materials'" (click)="tab.set('materials')">Insumos</button>
       <button type="button" role="tab" [class.active]="tab() === 'purchases'" (click)="tab.set('purchases')">Compras (lotes)</button>
+      <button type="button" role="tab" [class.active]="tab() === 'candles'" (click)="tab.set('candles')">Velas prontas</button>
     </div>
 
-    @if (tab() === 'materials') {
+    @if (tab() === 'candles') {
+      <app-candle-stock />
+    } @else if (tab() === 'materials') {
       <div class="toolbar">
         <input type="search" placeholder="Buscar insumo" [ngModel]="search()" (ngModelChange)="search.set($event)" aria-label="Buscar insumo">
         <label class="check"><input type="checkbox" [ngModel]="onlyLow()" (ngModelChange)="onlyLow.set($event)"> Só estoque baixo</label>
@@ -188,7 +193,8 @@ export class StockComponent implements OnInit {
 
   units = UNITS;
   categories = CATEGORIES;
-  tab = signal<'materials' | 'purchases'>('materials');
+  tab = signal<'materials' | 'purchases' | 'candles'>(
+    inject(ActivatedRoute).snapshot.queryParamMap.get('aba') === 'velas' ? 'candles' : 'materials');
   materials = signal<Material[]>([]);
   purchases = signal<Purchase[]>([]);
   search = signal('');
