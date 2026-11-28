@@ -103,6 +103,17 @@ import { BrlPipe, PctPipe, priceFor } from '../core/format';
     <section class="card faq">
       <h2>Perguntas frequentes</h2>
 
+      <details>
+        <summary>Posso usar o Claude ou o ChatGPT para registrar as coisas?</summary>
+        <p>Sim. Em <a routerLink="/perfil">Meu perfil → Acesso por IA</a> crie um token e conecte o assistente ao
+          endereço mostrado lá. Ele consulta, calcula preços e registra insumos, compras, pacotes, pedidos e vendas,
+          seguindo as mesmas regras das telas. Antes de remover, vender um pedido ou concluir um pacote (que é
+          definitivo), ele deve pedir a sua confirmação. Confira os números antes de confirmar: o assistente pode
+          entender errado o que foi dito ou uma foto.</p>
+        <p>Ele não acessa senha, usuários nem convites. O que ele alterar aparece em "Atividade recente", e revogar o
+          token corta o acesso na hora. Recuperar a senha também revoga todos os tokens.</p>
+      </details>
+
       <details open>
         <summary>Qual a diferença entre margem e markup?</summary>
         <p><strong>Margem</strong> é a parte do <em>preço de venda</em> que sobra como lucro. <strong>Markup</strong> é

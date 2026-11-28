@@ -19,7 +19,7 @@ Mesma arquitetura e operação do projeto Contador de Horas.
 | **Estimativa** | Quantas velas o estoque atual permite produzir com uma receita, qual insumo limita e o que comprar para uma meta. |
 | **Margens e config.** | Cadastro de margens (lucro, sazonal, personalizadas), custos adicionais padrão, usuários e códigos de convite. |
 | **Ajuda / FAQ** | Fórmulas, calculadora, exemplo da planilha e perguntas frequentes. |
-| **Meu perfil** | Troca de senha e de perguntas de segurança (sempre confirmando a senha atual). |
+| **Meu perfil** | Troca de senha e de perguntas de segurança (sempre confirmando a senha atual) e **Acesso por IA** (tokens do conector e atividade). |
 
 ## Regras de cálculo
 
@@ -80,6 +80,13 @@ No primeiro start, pacotes antigos viram **Pronto**, ganham as velas no estoque 
 vendas; valores e vendas não mudam. Como todo pacote concluído, eles deixam de poder ser alterados ou excluídos:
 revise-os antes de atualizar e **faça um backup** (`./chama.sh backup`).
 
+## Conector de IA (Claude, ChatGPT e outros)
+
+Servidor MCP em `https://<domínio>/mcp`: o assistente consulta, calcula preços e registra insumos, compras,
+pacotes, pedidos e vendas, com as mesmas regras das telas. O acesso é por um token pessoal criado em **Meu perfil →
+Acesso por IA** (consulta ou consulta e alteração, revogável). Login, senha, usuários e convites ficam fora.
+Como publicar, conectar e a lista de ferramentas: [docs/MCP.md](docs/MCP.md).
+
 ## Segurança
 
 - Login com JWT; senhas e respostas de segurança com hash BCrypt; política de senha forte (backend
@@ -113,11 +120,12 @@ revise-os antes de atualizar e **faça um backup** (`./chama.sh backup`).
 
 ```
  Internet ──▶ nginx (gateway) ──/api──▶ backend ×N (Spring Boot) ──▶ mongo
- [Traefik]        │                         (balanceado)
+ [Traefik]        │                         ▲ (balanceado)
+                  ├── /mcp, /oauth ──▶ mcp-server (Node, sem banco)
                   └──── / ────▶ frontend (Angular estático)
 ```
 
-Backend, frontend e MongoDB não publicam portas; só o gateway. Banco: `chamaessencia`.
+Backend, conector, frontend e MongoDB não publicam portas; só o gateway. Banco: `chamaessencia`.
 
 ## Produção (mesmo servidor do Contador de Horas, outro DNS)
 
@@ -141,7 +149,7 @@ Os nomes não colidem com o Contador de Horas: container `nginx-chama-essencia`,
 | Comando | O que faz |
 |---|---|
 | `./chama.sh start` / `stop` / `restart` / `status` | Sobe, para, reinicia, mostra estado |
-| `./chama.sh logs [nginx\|backend\|frontend\|mongo]` | Logs |
+| `./chama.sh logs [nginx\|backend\|mcp-server\|frontend\|mongo]` | Logs |
 | `./chama.sh update` | `git pull` + rebuild |
 | `./chama.sh backup` | `backups/chamaessencia-AAAAMMDD-HHMMSS.archive.gz` |
 | `./chama.sh restore <arquivo>` | Restaura um backup (substitui os dados) |
@@ -164,6 +172,9 @@ cd frontend && npm install && npm start    # http://localhost:4200, proxy /api -
 ```
 backend/   auth (login, convites, usuários) · stock (insumos, compras/lotes, FIFO) · production (pacotes, Pricing)
            candle (velas prontas) · order (pedidos) · sale · balance · margin · settings
+           apitoken (tokens e atividade do conector de IA)
+mcp-server/ conector MCP: OAuth, ferramentas (src/tools) e regras entregues ao assistente
+docs/      MCP.md
 frontend/  pages/ production, orders, stock, sales, balance, estimate, settings, profile, help, login/cadastro/recuperação
 docker/nginx/  gateway (TLS, rate limit, balanceamento)
 ```

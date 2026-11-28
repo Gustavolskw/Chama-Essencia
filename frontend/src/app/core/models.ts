@@ -35,6 +35,29 @@ export interface Invite {
   expiresAt: string;
 }
 
+// ------------------------------------------------------------------ conector de IA
+
+export interface ApiToken {
+  id: string;
+  name: string;
+  prefix: string;
+  canWrite: boolean;
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  active: boolean;
+  /** Só vem preenchido na criação. */
+  token: string | null;
+}
+
+export interface AiActivity {
+  tokenName: string;
+  action: string;
+  done: boolean;
+  at: string;
+}
+
 // ------------------------------------------------------------------ configurações e margens
 
 export interface ExtraCost {

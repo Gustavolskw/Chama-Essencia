@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -36,7 +37,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     // Token de usuário removido não autentica.
                     .filter(userRepository::existsById)
                     .ifPresent(userId -> SecurityContextHolder.getContext().setAuthentication(
-                            new UsernamePasswordAuthenticationToken(userId, null, List.of())));
+                            new UsernamePasswordAuthenticationToken(userId, null,
+                                    List.of(new SimpleGrantedAuthority("ROLE_USER")))));
         }
         chain.doFilter(request, response);
     }

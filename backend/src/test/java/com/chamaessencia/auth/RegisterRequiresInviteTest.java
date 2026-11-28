@@ -66,7 +66,8 @@ class RegisterRequiresInviteTest {
         doThrow(ApiException.badRequest("Código de convite inválido, expirado ou já utilizado."))
                 .when(invites).consume(any(), anyString());
         AuthService service = new AuthService(users, new BCryptPasswordEncoder(4),
-                new JwtService("segredo-de-teste-com-mais-de-32-caracteres", 1), invites, 5, 15);
+                new JwtService("segredo-de-teste-com-mais-de-32-caracteres", 1), invites,
+                mock(com.chamaessencia.apitoken.ApiTokenService.class), 5, 15);
 
         assertThrows(ApiException.class, () -> service.register(request("ABCDE-FGHJK")));
         assertThrows(ApiException.class, () -> service.register(request(null)));

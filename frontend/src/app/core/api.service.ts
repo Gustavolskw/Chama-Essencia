@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import {
   Balance, Batch, BatchRequest, Invite, Margin, Material, MaterialRequest, Purchase, PurchaseRequest,
-  Account, Candle, FinishPreview, Order, OrderRequest, OrderStatus, Payment, QuestionAnswer, Sale, SaleRequest, Settings, UserInfo,
+  Account, AiActivity, ApiToken, Candle, FinishPreview, Order, OrderRequest, OrderStatus, Payment, QuestionAnswer, Sale, SaleRequest, Settings, UserInfo,
 } from './models';
 
 type MarginRequest = Omit<Margin, 'id'>;
@@ -206,5 +206,22 @@ export class ApiService {
 
   changeQuestions(currentPassword: string, securityQuestions: QuestionAnswer[]): Observable<void> {
     return this.http.put<void>('/api/account/security-questions', { currentPassword, securityQuestions });
+  }
+
+  // --- conector de IA
+  apiTokens(): Observable<ApiToken[]> {
+    return this.http.get<ApiToken[]>('/api/account/tokens');
+  }
+
+  createApiToken(name: string, days: number, canWrite: boolean, currentPassword: string): Observable<ApiToken> {
+    return this.http.post<ApiToken>('/api/account/tokens', { name, days, canWrite, currentPassword });
+  }
+
+  revokeApiToken(id: string): Observable<void> {
+    return this.http.delete<void>(`/api/account/tokens/${id}`);
+  }
+
+  aiActivity(): Observable<AiActivity[]> {
+    return this.http.get<AiActivity[]>('/api/account/activity');
   }
 }

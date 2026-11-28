@@ -20,6 +20,7 @@ import com.chamaessencia.auth.AuthDtos.QuestionAnswer;
 import com.chamaessencia.auth.AuthDtos.RegisterRequest;
 import com.chamaessencia.auth.AuthDtos.ResetPasswordRequest;
 import com.chamaessencia.auth.AuthDtos.TokenResponse;
+import com.chamaessencia.apitoken.ApiTokenService;
 import com.chamaessencia.common.ApiException;
 import com.chamaessencia.config.JwtService;
 import com.chamaessencia.user.User;
@@ -36,16 +37,19 @@ public class AuthService {
     private final PasswordEncoder encoder;
     private final JwtService jwt;
     private final InviteService invites;
+    private final ApiTokenService apiTokens;
     private final int maxFailedAttempts;
     private final Duration lockDuration;
 
     public AuthService(UserRepository users, PasswordEncoder encoder, JwtService jwt, InviteService invites,
+                       ApiTokenService apiTokens,
                        @Value("${app.security.max-failed-attempts}") int maxFailedAttempts,
                        @Value("${app.security.lock-minutes}") long lockMinutes) {
         this.users = users;
         this.encoder = encoder;
         this.jwt = jwt;
         this.invites = invites;
+        this.apiTokens = apiTokens;
         this.maxFailedAttempts = maxFailedAttempts;
         this.lockDuration = Duration.ofMinutes(lockMinutes);
     }
@@ -115,6 +119,8 @@ public class AuthService {
         user.setFailedLoginAttempts(0);
         user.setLockedUntil(null);
         users.save(user);
+        // Quem recuperou a conta pode ter perdido o controle dela: os conectores de IA são desligados.
+        apiTokens.revokeAll(user.getId());
     }
 
     public AccountResponse account(String userId) {

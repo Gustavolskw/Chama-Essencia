@@ -6,6 +6,7 @@ import { AuthService } from '../core/auth.service';
 import { Account } from '../core/models';
 import { errorMessage } from '../core/auth.interceptor';
 import { passwordValid } from '../core/password';
+import { AiAccessComponent } from '../shared/ai-access.component';
 import { PasswordInputComponent } from '../shared/password-input.component';
 import { PasswordRulesComponent } from '../shared/password-rules.component';
 import { SecurityQuestionsComponent, emptyQuestions, questionsValid } from '../shared/security-questions.component';
@@ -13,7 +14,8 @@ import { SecurityQuestionsComponent, emptyQuestions, questionsValid } from '../s
 /** Gestão do perfil: troca de senha e das perguntas de segurança, sempre confirmando a senha atual. */
 @Component({
   selector: 'app-profile',
-  imports: [FormsModule, RouterLink, SecurityQuestionsComponent, PasswordInputComponent, PasswordRulesComponent],
+  imports: [FormsModule, RouterLink, SecurityQuestionsComponent, PasswordInputComponent, PasswordRulesComponent,
+    AiAccessComponent],
   template: `
     <div class="page-head">
       <h1>Meu perfil</h1>
@@ -87,13 +89,19 @@ import { SecurityQuestionsComponent, emptyQuestions, questionsValid } from '../s
         }
       </section>
     </div>
+
+    @if (account() && !account()!.setupRequired) {
+      <app-ai-access class="ai" />
+    }
   `,
   styles: `
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
     .current { margin: 4px 0 14px; padding-left: 20px; color: var(--muted); }
     .warning ul { list-style: none; margin: 6px 0 0; padding: 0; }
     .warning li.done { color: var(--ok); }
-    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+    .grid > * { min-width: 0; }
+    .ai { display: block; margin-top: 16px; min-width: 0; }
+    @media (max-width: 800px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   `,
 })
 export class ProfileComponent implements OnInit {

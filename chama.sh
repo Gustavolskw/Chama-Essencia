@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gerencia o Chama & Essência (MongoDB + API + Web + gateway nginx) via Docker Compose.
+# Gerencia o Chama & Essência (MongoDB + API + conector MCP + Web + gateway nginx) via Docker Compose.
 # Uso: ./chama.sh {start|stop|restart|status|logs|update|backup|restore} [args]
 set -euo pipefail
 
@@ -76,6 +76,9 @@ JWT_SECRET=$(random_secret 48)
 DEFAULT_USER=chama_e_essencia
 DEFAULT_USER_PASSWORD=Ce@$(random_secret 8)
 
+# Conector de IA (MCP): cifra os acessos. Trocar desconecta os assistentes (basta reconectar).
+MCP_TOKEN_KEY=$(random_secret 32)
+
 HTTP_PORT=8090
 HTTPS_PORT=8453
 NGINX_SELF_SIGNED_CERT_SUBJECT=/CN=localhost
@@ -95,6 +98,18 @@ EOF
   # shellcheck disable=SC1091
   . ./.env
   ok "Primeiro acesso: usuário ${DEFAULT_USER}, senha inicial ${DEFAULT_USER_PASSWORD} (troque no primeiro login)"
+}
+
+# Segredos criados em versões novas: são acrescentados a um .env que já existe, sem mexer no resto.
+ensure_secrets() {
+  if ! grep -qE '^MCP_TOKEN_KEY=.{32,}' .env; then
+    info "Acrescentando MCP_TOKEN_KEY ao .env (chave do conector de IA)"
+    sed -i '/^MCP_TOKEN_KEY=/d' .env
+    # Garante que o arquivo termina com quebra de linha antes de acrescentar.
+    [[ -z "$(tail -c1 .env)" ]] || printf '\n' >> .env
+    printf '\n# Conector de IA (MCP): cifra os acessos. Trocar desconecta os assistentes (basta reconectar).\nMCP_TOKEN_KEY=%s\n' \
+      "$(random_secret 32)" >> .env
+  fi
 }
 
 load_env() {
@@ -133,6 +148,7 @@ wait_until_ready() {
 cmd_start() {
   check_requirements
   ensure_env
+  ensure_secrets
   load_env
   info "Construindo e subindo os serviços (backend x${BACKEND_REPLICAS:-1})"
   compose up -d --build --remove-orphans --scale "backend=${BACKEND_REPLICAS:-1}"
@@ -161,7 +177,8 @@ cmd_update() {
     info "Atualizando o código (git pull)"
     git pull --ff-only
   fi
-  cmd_start
+  # Executa o "start" do script recém-baixado (o que está em memória ainda é o da versão anterior).
+  exec bash ./chama.sh start
 }
 
 cmd_backup() {
@@ -198,7 +215,7 @@ Uso: ./chama.sh <comando>
   stop             Para os serviços (mantém os dados)
   restart          stop + start
   status           Mostra o estado dos containers
-  logs [serviço]   Acompanha os logs (nginx | backend | frontend | mongo)
+  logs [serviço]   Acompanha os logs (nginx | backend | mcp-server | frontend | mongo)
   update           git pull + reconstrói e sobe
   backup           Salva o banco em ${BACKUP_DIR}/
   restore <arq>    Restaura um backup (substitui os dados atuais)

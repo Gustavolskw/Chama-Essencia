@@ -4,6 +4,8 @@ backend/target/
 frontend/node_modules/
 frontend/dist/
 frontend/.angular/
+mcp-server/node_modules/
+mcp-server/dist/
 
 # Planilha de exemplo com custos reais fica fora do repositório.
 EXEMPLO/

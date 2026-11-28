@@ -12,6 +12,10 @@ networks:
     name: ${TRAEFIK_NETWORK:-proxy}
 
 services:
+  mcp-server:
+    environment:
+      PUBLIC_URL: ${MCP_PUBLIC_URL:-https://${APP_DOMAIN}}
+
   nginx:
     # Quem recebe 80/443 é o Traefik; o gateway não publica portas no host.
     ports: !reset []
